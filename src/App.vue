@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import TravelGraph from './components/TravelGraph.vue'
 import { cities, legs, startCityId } from './data/trip'
-import { buildNetwork, legKey } from './lib/network'
+import { buildNetwork } from './lib/network'
 import { formatDuration } from './lib/format'
 import type { Point } from './types'
 
@@ -55,15 +55,13 @@ const routeLegs = computed(() =>
 
 const totalMinutes = computed(() => routeLegs.value.reduce((s, l) => s + l.minutes, 0))
 
-/** Drawn lines the route runs along, for highlighting in the graph. */
-const routeLegKeys = computed(() => {
-  const keys = new Set<string>()
-  for (const l of routeLegs.value) {
+/** Drawn lines the route runs along, in travel order, for highlighting in the graph. */
+const routeSegments = computed(() =>
+  routeLegs.value.flatMap((l) => {
     const path = network.drawnPath(l.from, l.to)
-    for (let i = 1; i < path.length; i++) keys.add(legKey(path[i - 1]!, path[i]!))
-  }
-  return keys
-})
+    return path.slice(1).map((to, i) => ({ from: path[i]!, to }))
+  }),
+)
 </script>
 
 <template>
@@ -81,7 +79,7 @@ const routeLegKeys = computed(() => {
         :selected-id="selectedId"
         :start-id="startCityId"
         :stops="stops"
-        :route-leg-keys="routeLegKeys"
+        :route-segments="routeSegments"
         :plan-mode="mode === 'plan'"
         :moved="moved"
         @select="selectCity"
@@ -97,7 +95,8 @@ const routeLegKeys = computed(() => {
           <button type="button" :aria-pressed="mode === 'plan'" @click="mode = 'plan'">Plan</button>
         </div>
         <p class="hint">
-          {{ mode === 'add' ? 'Click cities to add them to the route.' : 'Click cities to look around; drag them to rearrange.' }}
+          {{ mode === 'add' ? 'Click cities to add them to the route.' : 'Click cities to look around.' }}
+          Drag cities to rearrange.
         </p>
         <button type="button" :disabled="moved.size === 0" @click="resetLayout">Reset layout</button>
       </div>

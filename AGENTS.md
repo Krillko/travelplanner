@@ -33,12 +33,22 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
 
 - **add** – clicking a city appends it to the route list (with leg time and total). Stockholm is the
   fixed start city.
-- **plan** – clicking only selects. Cities can be dragged; this deliberately breaks the time scale.
-  "Reset layout" restores the computed positions.
+- **plan** – clicking only selects.
+- **Both modes**: clicking selects the city, and cities can be dragged (a drag is not a click, so
+  it never adds a stop). Dragging deliberately breaks the time scale, and moved lines are drawn
+  normally (not dashed). "Reset layout" restores the computed positions.
 
-## Visual vocabulary (reserved)
+## Visual vocabulary
 
 - **Dashed lines** are reserved for something else in the future – don't use them for now.
+- **Don't rely on colour alone.** Target: at least deuteranomaly-safe (red–green weakness), so
+  never pair red/orange with green. Every colour meaning must also be carried by shape, size,
+  width, opacity or arrows:
+  - **Route (trip)**: blue, thick line, arrowheads in travel direction. Always drawn above
+    everything else, and wins over the selection colour.
+  - **Selected city**: orange large ring; its connections orange; everything else dimmed.
+  - **Start city**: square marker and "(start)" in the name.
+- Palette so far: slate (neutral), blue `#2563eb` (route), orange `#ea580c` (selection).
 - Design is skipped for now: plain, functional styling only. (The IVEO Design System is the
   org default once design matters.)
 

@@ -17,9 +17,9 @@ const props = defineProps<{
   startId: string
   /** Cities in the route, in order (starting with startId). */
   stops: string[]
-  /** legKey()s of the drawn legs the route follows. */
-  routeLegKeys: Set<string>
-  /** Plan mode: cities can be dragged. */
+  /** Drawn legs the route follows, in travel order and direction. */
+  routeSegments: { from: string; to: string }[]
+  /** Plan mode: clicks only select (shown with a grab cursor). Dragging works in both modes. */
   planMode: boolean
   /** Cities moved by hand, in layout (minute) space. Overrides the computed layout. */
   moved: Map<string, Point>
@@ -43,7 +43,6 @@ const colors = {
   lineHover: '#0f172a',
   route: '#2563eb',
   selected: '#ea580c',
-  start: '#16a34a',
   dot: '#0f172a',
   dotRing: '#ffffff',
   labelBg: '#ffffff',
@@ -106,6 +105,8 @@ const hovered = ref<string | null>(null)
 
 const touches = (l: Leg, id: string | null) => id !== null && (l.from === id || l.to === id)
 
+const routeKeys = computed(() => new Set(props.routeSegments.map((s) => legKey(s.from, s.to))))
+
 const edges = computed(() => {
   const sel = props.selectedId
   const drawnKeys = new Set(props.legs.map((l) => legKey(l.from, l.to)))
@@ -126,17 +127,22 @@ const edges = computed(() => {
         mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
         angle,
         label: formatDuration(leg.minutes),
-        onRoute: props.routeLegKeys.has(key),
+        onRoute: routeKeys.value.has(key),
         selected: touches(leg, sel),
         dimmed: sel !== null && !touches(leg, sel),
       }
     })
-    .sort((a, b) => Number(a.selected) - Number(b.selected)) // selected on top
+    // Paint order: dimmed, normal, selected, route on top.
+    .sort((a, b) => rank(a) - rank(b))
 })
 
+const rank = (e: { dimmed: boolean; selected: boolean; onRoute: boolean }) =>
+  e.onRoute ? 3 : e.selected ? 2 : e.dimmed ? 0 : 1
+
+// The route wins over the selection, so the trip is never hidden.
 function edgeColor(e: { key: string; onRoute: boolean; selected: boolean }) {
-  if (e.selected) return colors.selected
   if (e.onRoute) return colors.route
+  if (e.selected) return colors.selected
   if (hovered.value === e.key) return colors.lineHover
   return colors.line
 }
@@ -196,6 +202,27 @@ function onDrag(cityId: string, e: KonvaEventObject<DragEvent>) {
   emit('move', cityId, view.value.fromScreen({ x: e.target.x(), y: e.target.y() }))
 }
 
+// Arrowheads along the route, showing the travel direction (not just colour).
+const ARROW_SPACING = 56
+const arrows = computed(() => {
+  const out: { key: string; x: number; y: number; rotation: number; dimmed: boolean }[] = []
+  props.routeSegments.forEach((seg, si) => {
+    const a = screen.value.get(seg.from)!
+    const b = screen.value.get(seg.to)!
+    const len = Math.hypot(b.x - a.x, b.y - a.y)
+    const ux = (b.x - a.x) / len
+    const uy = (b.y - a.y) / len
+    const rotation = (Math.atan2(uy, ux) * 180) / Math.PI + 90 // triangle points up by default
+    const dimmed = props.selectedId !== null && seg.from !== props.selectedId && seg.to !== props.selectedId
+    const clearOfLabel = LABEL_W / 2 + 10
+    for (let d = 28; d <= len - 28; d += ARROW_SPACING) {
+      if (Math.abs(d - len / 2) < clearOfLabel) continue
+      out.push({ key: `${si}-${d}`, x: a.x + ux * d, y: a.y + uy * d, rotation, dimmed })
+    }
+  })
+  return out
+})
+
 function onStageClick(e: KonvaEventObject<MouseEvent>) {
   if (e.target === e.target.getStage()) emit('deselect')
 }
@@ -219,6 +246,24 @@ function onStageClick(e: KonvaEventObject<MouseEvent>) {
           }"
           @mouseenter="hovered = e.key"
           @mouseleave="hovered = null"
+        />
+
+        <!-- Route direction -->
+        <v-regular-polygon
+          v-for="a in arrows"
+          :key="a.key"
+          :config="{
+            x: a.x,
+            y: a.y,
+            sides: 3,
+            radius: 12,
+            rotation: a.rotation,
+            fill: colors.route,
+            stroke: colors.dotRing,
+            strokeWidth: 2,
+            opacity: a.dimmed ? DIMMED_OPACITY : 1,
+            listening: false,
+          }"
         />
 
         <!-- Leg labels -->
@@ -266,7 +311,7 @@ function onStageClick(e: KonvaEventObject<MouseEvent>) {
         <v-group
           v-for="n in nodes"
           :key="n.city.id"
-          :config="{ x: n.p.x, y: n.p.y, draggable: planMode }"
+          :config="{ x: n.p.x, y: n.p.y, draggable: true }"
           @click="emit('select', n.city.id)"
           @tap="emit('select', n.city.id)"
           @mouseenter="setCursor($event, 'hover')"
@@ -275,14 +320,17 @@ function onStageClick(e: KonvaEventObject<MouseEvent>) {
           @dragmove="onDrag(n.city.id, $event)"
           @dragend="setCursor($event, 'hover')"
         >
-          <!-- Selection marker -->
-          <v-circle v-if="n.isSelected" :config="{ radius: 22, stroke: colors.selected, strokeWidth: 3 }" />
-          <!-- Start marker -->
-          <v-circle v-if="n.isStart" :config="{ radius: 16, stroke: colors.start, strokeWidth: 3 }" />
+          <!-- Selection marker: a large ring (size, not just colour) -->
+          <v-circle v-if="n.isSelected" :config="{ radius: 24, stroke: colors.selected, strokeWidth: 4 }" />
+          <!-- Start marker: a square (shape, not colour) -->
+          <v-rect
+            v-if="n.isStart"
+            :config="{ x: -16, y: -16, width: 32, height: 32, cornerRadius: 3, stroke: colors.dot, strokeWidth: 3 }"
+          />
           <v-circle
             :config="{
               radius: 9,
-              fill: n.isStart ? colors.start : n.inRoute ? colors.route : colors.dot,
+              fill: n.inRoute && !n.isStart ? colors.route : colors.dot,
               stroke: colors.dotRing,
               strokeWidth: 3,
               shadowColor: '#000',
