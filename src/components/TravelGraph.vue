@@ -10,6 +10,10 @@ const props = defineProps<{
   cities: City[]
   /** Legs to draw; the layout makes these lines exactly to scale. */
   legs: Leg[]
+  /** Every known leg; used to show all connections of the selected city. */
+  allLegs: Leg[]
+  /** Last clicked city: its connections are shown, everything else is dimmed. */
+  selectedId: string | null
   startId: string
   /** Cities in the route, in order (starting with startId). */
   stops: string[]
@@ -23,11 +27,12 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   select: [cityId: string]
+  /** Click on empty canvas. */
+  deselect: []
   move: [cityId: string, position: Point]
 }>()
 
-/** A line drawn more than this far off its real time is shown dashed. */
-const OFF_SCALE = 0.02
+const DIMMED_OPACITY = 0.15
 
 const PADDING = 90
 const LABEL_W = 84
@@ -37,6 +42,7 @@ const colors = {
   line: '#94a3b8',
   lineHover: '#0f172a',
   route: '#2563eb',
+  selected: '#ea580c',
   start: '#16a34a',
   dot: '#0f172a',
   dotRing: '#ffffff',
@@ -96,28 +102,44 @@ const center = computed(() => {
 })
 
 // --- Shapes -----------------------------------------------------------------
-const hovered = ref<number | null>(null)
+const hovered = ref<string | null>(null)
 
-const edges = computed(() =>
-  layout.value.fits.map((fit, i) => {
-    const a = screen.value.get(fit.leg.from)!
-    const b = screen.value.get(fit.leg.to)!
-    let angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
-    if (angle > 90) angle -= 180
-    if (angle < -90) angle += 180 // keep labels upright
-    const drawnMinutes = Math.hypot(b.x - a.x, b.y - a.y) / view.value.pxPerMinute
-    return {
-      key: `${fit.leg.from}-${fit.leg.to}`,
-      index: i,
-      points: [a.x, a.y, b.x, b.y],
-      mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
-      angle,
-      label: formatDuration(fit.leg.minutes),
-      offScale: Math.abs(drawnMinutes / fit.leg.minutes - 1) > OFF_SCALE,
-      onRoute: props.routeLegKeys.has(legKey(fit.leg.from, fit.leg.to)),
-    }
-  }),
-)
+const touches = (l: Leg, id: string | null) => id !== null && (l.from === id || l.to === id)
+
+const edges = computed(() => {
+  const sel = props.selectedId
+  const drawnKeys = new Set(props.legs.map((l) => legKey(l.from, l.to)))
+  // The drawn network, plus every other connection of the selected city.
+  const extra = props.allLegs.filter((l) => touches(l, sel) && !drawnKeys.has(legKey(l.from, l.to)))
+
+  return [...props.legs, ...extra]
+    .map((leg) => {
+      const a = screen.value.get(leg.from)!
+      const b = screen.value.get(leg.to)!
+      let angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
+      if (angle > 90) angle -= 180
+      if (angle < -90) angle += 180 // keep labels upright
+      const key = legKey(leg.from, leg.to)
+      return {
+        key,
+        points: [a.x, a.y, b.x, b.y],
+        mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        angle,
+        label: formatDuration(leg.minutes),
+        onRoute: props.routeLegKeys.has(key),
+        selected: touches(leg, sel),
+        dimmed: sel !== null && !touches(leg, sel),
+      }
+    })
+    .sort((a, b) => Number(a.selected) - Number(b.selected)) // selected on top
+})
+
+function edgeColor(e: { key: string; onRoute: boolean; selected: boolean }) {
+  if (e.selected) return colors.selected
+  if (e.onRoute) return colors.route
+  if (hovered.value === e.key) return colors.lineHover
+  return colors.line
+}
 
 const nodes = computed(() =>
   props.cities.map((city) => {
@@ -154,6 +176,7 @@ const nodes = computed(() =>
       city,
       p,
       isStart,
+      isSelected: city.id === props.selectedId,
       inRoute: props.stops.includes(city.id),
       // Relative to the city's group, which sits at p.
       label: { x: x - p.x, y: y - p.y, width: textW, align, text: isStart ? `${city.name} (start)` : city.name },
@@ -173,17 +196,14 @@ function onDrag(cityId: string, e: KonvaEventObject<DragEvent>) {
   emit('move', cityId, view.value.fromScreen({ x: e.target.x(), y: e.target.y() }))
 }
 
-// Scale bar: 1h, or 2h/30min if that fits better.
-const scaleBar = computed(() => {
-  const candidates = [30, 60, 120, 180]
-  const minutes = candidates.find((m) => m * view.value.pxPerMinute >= 70) ?? 180
-  return { minutes, px: minutes * view.value.pxPerMinute, label: formatDuration(minutes) }
-})
+function onStageClick(e: KonvaEventObject<MouseEvent>) {
+  if (e.target === e.target.getStage()) emit('deselect')
+}
 </script>
 
 <template>
   <div ref="container" class="graph">
-    <v-stage :config="{ width: size.width, height: size.height }">
+    <v-stage :config="{ width: size.width, height: size.height }" @click="onStageClick" @tap="onStageClick">
       <v-layer>
         <!-- Legs -->
         <v-line
@@ -191,13 +211,13 @@ const scaleBar = computed(() => {
           :key="e.key"
           :config="{
             points: e.points,
-            stroke: e.onRoute ? colors.route : hovered === e.index ? colors.lineHover : colors.line,
-            strokeWidth: e.onRoute ? 6 : hovered === e.index ? 4 : 3,
-            dash: e.offScale ? [10, 8] : undefined,
+            stroke: edgeColor(e),
+            strokeWidth: e.onRoute ? 6 : e.selected || hovered === e.key ? 4 : 3,
+            opacity: e.dimmed ? DIMMED_OPACITY : 1,
             lineCap: 'round',
             hitStrokeWidth: 20,
           }"
-          @mouseenter="hovered = e.index"
+          @mouseenter="hovered = e.key"
           @mouseleave="hovered = null"
         />
 
@@ -205,7 +225,13 @@ const scaleBar = computed(() => {
         <v-group
           v-for="e in edges"
           :key="`${e.key}-label`"
-          :config="{ x: e.mid.x, y: e.mid.y, rotation: e.angle, listening: false }"
+          :config="{
+            x: e.mid.x,
+            y: e.mid.y,
+            rotation: e.angle,
+            opacity: e.dimmed ? DIMMED_OPACITY : 1,
+            listening: false,
+          }"
         >
           <v-rect
             :config="{
@@ -215,7 +241,7 @@ const scaleBar = computed(() => {
               height: LABEL_H,
               cornerRadius: LABEL_H / 2,
               fill: colors.labelBg,
-              stroke: e.onRoute ? colors.route : hovered === e.index ? colors.lineHover : colors.labelBorder,
+              stroke: e.selected || e.onRoute || hovered === e.key ? edgeColor(e) : colors.labelBorder,
               strokeWidth: 1,
             }"
           />
@@ -249,6 +275,8 @@ const scaleBar = computed(() => {
           @dragmove="onDrag(n.city.id, $event)"
           @dragend="setCursor($event, 'hover')"
         >
+          <!-- Selection marker -->
+          <v-circle v-if="n.isSelected" :config="{ radius: 22, stroke: colors.selected, strokeWidth: 3 }" />
           <!-- Start marker -->
           <v-circle v-if="n.isStart" :config="{ radius: 16, stroke: colors.start, strokeWidth: 3 }" />
           <v-circle
@@ -274,22 +302,6 @@ const scaleBar = computed(() => {
           />
         </v-group>
 
-        <!-- Scale bar -->
-        <v-group :config="{ x: 24, y: size.height - 32, listening: false }">
-          <v-line :config="{ points: [0, 0, scaleBar.px, 0], stroke: colors.muted, strokeWidth: 2 }" />
-          <v-line :config="{ points: [0, -5, 0, 5], stroke: colors.muted, strokeWidth: 2 }" />
-          <v-line :config="{ points: [scaleBar.px, -5, scaleBar.px, 5], stroke: colors.muted, strokeWidth: 2 }" />
-          <v-text
-            :config="{
-              x: scaleBar.px + 8,
-              y: -7,
-              text: `${scaleBar.label} by car`,
-              fontSize: 12,
-              fontFamily: 'system-ui, sans-serif',
-              fill: colors.muted,
-            }"
-          />
-        </v-group>
       </v-layer>
     </v-stage>
   </div>

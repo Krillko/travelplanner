@@ -10,8 +10,18 @@ const network = buildNetwork(cities, legs)
 const cityName = (id: string) => cities.find((c) => c.id === id)?.name ?? id
 
 // --- Mode -------------------------------------------------------------------
-/** On: clicking a city adds it to the route. Off: plan mode, cities can be dragged. */
-const addMode = ref(true)
+/** add: clicking a city adds it to the route. plan: clicks only select; cities can be dragged. */
+type Mode = 'add' | 'plan'
+const mode = ref<Mode>('add')
+
+// --- Selection (both modes) -------------------------------------------------
+/** Last clicked city. */
+const selectedId = ref<string | null>(null)
+
+function selectCity(id: string) {
+  selectedId.value = id
+  if (mode.value === 'add') addStop(id)
+}
 
 // --- Hand-moved cities (plan mode) ------------------------------------------
 const moved = ref(new Map<string, Point>())
@@ -28,7 +38,6 @@ function resetLayout() {
 const stops = ref<string[]>([startCityId])
 
 function addStop(id: string) {
-  if (!addMode.value) return
   if (stops.value.at(-1) === id) return // already here
   stops.value.push(id)
 }
@@ -61,30 +70,34 @@ const routeLegKeys = computed(() => {
   <main class="app">
     <header class="header">
       <h1>Road trip planner</h1>
-      <p>Line length is driving time, not distance. Click cities to add them to the trip.</p>
+      <p>Line length is driving time, not distance. Click a city to see all its connections.</p>
     </header>
 
     <section class="canvas">
       <TravelGraph
         :cities="cities"
         :legs="network.drawnLegs"
+        :all-legs="legs"
+        :selected-id="selectedId"
         :start-id="startCityId"
         :stops="stops"
         :route-leg-keys="routeLegKeys"
-        :plan-mode="!addMode"
+        :plan-mode="mode === 'plan'"
         :moved="moved"
-        @select="addStop"
+        @select="selectCity"
+        @deselect="selectedId = null"
         @move="moveCity"
       />
     </section>
 
     <aside class="route">
       <div class="mode">
-        <button type="button" :aria-pressed="addMode" @click="addMode = !addMode">
-          Add to route: <strong>{{ addMode ? 'On' : 'Off' }}</strong>
-        </button>
+        <div class="segmented" role="group" aria-label="Mode">
+          <button type="button" :aria-pressed="mode === 'add'" @click="mode = 'add'">Add</button>
+          <button type="button" :aria-pressed="mode === 'plan'" @click="mode = 'plan'">Plan</button>
+        </div>
         <p class="hint">
-          {{ addMode ? 'Click cities to add them to the route.' : 'Plan mode: drag cities around. Dashed lines are no longer to scale.' }}
+          {{ mode === 'add' ? 'Click cities to add them to the route.' : 'Click cities to look around; drag them to rearrange.' }}
         </p>
         <button type="button" :disabled="moved.size === 0" @click="resetLayout">Reset layout</button>
       </div>
@@ -160,6 +173,9 @@ const routeLegKeys = computed(() => {
   padding-bottom: 16px;
   margin-bottom: 16px;
   border-bottom: 1px solid #e2e8f0;
+}
+.segmented button[aria-pressed='true'] {
+  font-weight: 700;
 }
 .mode .hint {
   font-size: 13px;
