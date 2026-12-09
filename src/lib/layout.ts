@@ -21,6 +21,21 @@ function project(cities: City[]): Map<string, Point> {
   return new Map(cities.map((c) => [c.id, { x: c.lon * k, y: -c.lat }]))
 }
 
+/** Map view scale: roughly how far a car gets per minute, so map and time layouts are about the same size. */
+const KM_PER_MINUTE = 1.25
+const KM_PER_DEGREE_LAT = 110.57
+
+/**
+ * The Map view's projection: equirectangular, centred on `origin` (the start city), north up,
+ * y down. Units are roughly driving minutes. Cities and the background map use the same
+ * projection, so every city sits at its real place.
+ */
+export function geoProjection(origin: { lon: number; lat: number }): (lon: number, lat: number) => Point {
+  const ky = KM_PER_DEGREE_LAT / KM_PER_MINUTE
+  const kx = ky * Math.cos((origin.lat * Math.PI) / 180)
+  return (lon, lat) => ({ x: (lon - origin.lon) * kx, y: -(lat - origin.lat) * ky })
+}
+
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 
 function centroid(points: Point[]): Point {
@@ -102,7 +117,7 @@ export function layoutByTravelTime(cities: City[], allLegs: Leg[], iterations = 
   const etaMax = 1 / wMin
   const etaMin = 0.01 / wMax
   const lambda = Math.log(etaMax / etaMin) / Math.max(iterations - 1, 1)
-  // Deterministic: hand-moved positions are saved in this space, so it must not shift between loads.
+  // Deterministic, so the Travel time view looks the same on every load.
   const random = seededRandom(1)
 
   const order = [...legs]

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { KonvaEventObject } from 'konva/lib/Node'
-import type { City, Leg, Point } from '../types'
-import { layoutByTravelTime } from '../lib/layout'
+import type { City, Leg, Point, View } from '../types'
+import { geoProjection, layoutByTravelTime } from '../lib/layout'
 import { formatDuration } from '../lib/format'
 import { legKey } from '../lib/network'
 import { borderCrossings } from '../lib/worldMap'
@@ -23,8 +23,10 @@ const props = defineProps<{
   routeSegments: { from: string; to: string }[]
   /** Plan mode: clicks only select (shown with a grab cursor). Dragging works in both modes. */
   planMode: boolean
-  /** Cities moved by hand, in layout (minute) space. Overrides the computed layout. */
-  moved: Map<string, Point>
+  /** Map: real places on a map. Travel time: line length = driving time. Free: placed by hand. */
+  view: View
+  /** Positions in the Free view, in layout space, by city id. */
+  free: Map<string, Point>
 }>()
 
 const emit = defineEmits<{
@@ -34,11 +36,16 @@ const emit = defineEmits<{
   move: [cityId: string, position: Point]
   /** "Remove" in a city's context menu. */
   remove: [cityId: string]
+  'update:view': [view: View]
+  /** Switch to the Free view, starting from these positions (the view the user was in). */
+  freeze: [positions: Map<string, Point>]
 }>()
 
 const DIMMED_OPACITY = 0.15
 
-const PADDING = 90
+// Room around the fitted cities; wider at the sides, where names often sit beside their dot.
+const PADDING_X = 130
+const PADDING_Y = 90
 const MIN_SPAN_MINUTES = 240
 // Time labels: as small as stays readable, each pill fitted to its text.
 const LABEL_FONT_SIZE = 11
@@ -78,52 +85,105 @@ onMounted(() => {
 })
 onBeforeUnmount(() => observer?.disconnect())
 
-// --- Layout (minute space) -> screen space ----------------------------------
-const layout = computed(() => layoutByTravelTime(props.cities, props.legs))
+// --- Positions per view (layout space, roughly minutes) ------------------------
+const startCity = computed(() => props.cities.find((c) => c.id === props.startId)!)
 
-/** Fit of the computed layout to the stage (zoom 1, no pan). Dragging doesn't change it. */
-const baseView = computed(() => {
-  const pts = [...layout.value.positions.values()]
+/** Map view: every city at its real place, centred on the start city. */
+const project = computed(() => geoProjection(startCity.value))
+const mapPositions = computed(() => new Map(props.cities.map((c) => [c.id, project.value(c.lon, c.lat)])))
+
+/** Travel time view: line length = driving time. Shifted so the start city sits where it does on the map. */
+const timeLayout = computed(() => layoutByTravelTime(props.cities, props.legs))
+const timePositions = computed(() => {
+  const pos = timeLayout.value.positions
+  const o = pos.get(props.startId) ?? { x: 0, y: 0 }
+  return new Map([...pos].map(([id, p]) => [id, { x: p.x - o.x, y: p.y - o.y }]))
+})
+
+/** Positions in the current view. In Free, a city not yet placed there starts at its real place. */
+const positions = computed(() => {
+  if (props.view === 'map') return mapPositions.value
+  if (props.view === 'time') return timePositions.value
+  return new Map(props.cities.map((c) => [c.id, props.free.get(c.id) ?? mapPositions.value.get(c.id)!]))
+})
+
+const copyPositions = () => new Map([...positions.value].map(([id, p]) => [id, { ...p }]))
+
+function selectView(view: View) {
+  // The first visit to Free starts from what's on screen now.
+  if (view === 'free' && props.free.size === 0) emit('freeze', copyPositions())
+  else emit('update:view', view)
+}
+
+// --- Camera: layout space -> screen, with zoom and pan ---------------------------
+// Applied in our own transform (not by scaling the Konva stage), so dots, names, labels and
+// arrows keep their size and only distances change.
+interface Camera {
+  k: number // px per layout unit
+  tx: number
+  ty: number
+}
+const MIN_ZOOM = 0.2 // relative to the fitted view
+const MAX_ZOOM = 20
+const camera = ref<Camera>({ k: 1, tx: 0, ty: 0 })
+
+/** The camera that fits every city in view (with a minimum span, so a lone city shows its surroundings). */
+const fit = computed<Camera>(() => {
+  const pts = [...positions.value.values()]
   const minX = Math.min(...pts.map((p) => p.x))
   const maxX = Math.max(...pts.map((p) => p.x))
   const minY = Math.min(...pts.map((p) => p.y))
   const maxY = Math.max(...pts.map((p) => p.y))
   const { width, height } = size.value
-  // A minimum span, so a lone city (or two close ones) still shows some map around it.
-  const pxPerMinute = Math.min(
-    (width - PADDING * 2) / Math.max(maxX - minX, MIN_SPAN_MINUTES),
-    (height - PADDING * 2) / Math.max(maxY - minY, MIN_SPAN_MINUTES),
+  const k = Math.min(
+    (width - PADDING_X * 2) / Math.max(maxX - minX, MIN_SPAN_MINUTES),
+    (height - PADDING_Y * 2) / Math.max(maxY - minY, MIN_SPAN_MINUTES),
   )
-  const offsetX = (width - (maxX - minX) * pxPerMinute) / 2 - minX * pxPerMinute
-  const offsetY = (height - (maxY - minY) * pxPerMinute) / 2 - minY * pxPerMinute
-  return { pxPerMinute, offsetX, offsetY }
+  return { k, tx: width / 2 - (k * (minX + maxX)) / 2, ty: height / 2 - (k * (minY + maxY)) / 2 }
 })
 
-// --- Zoom and pan ----------------------------------------------------------------
-// Applied in our own transform (not by scaling the Konva stage), so dots, names, labels and
-// arrows keep their size and only distances change.
-const MIN_ZOOM = 0.2
-const MAX_ZOOM = 20
-const zoom = ref(1)
-const pan = ref<Point>({ x: 0, y: 0 })
-
-/** Layout (minute) space ↔ screen, including zoom and pan. */
 const view = computed(() => {
-  const { pxPerMinute, offsetX, offsetY } = baseView.value
-  const k = pxPerMinute * zoom.value
-  const tx = offsetX * zoom.value + pan.value.x
-  const ty = offsetY * zoom.value + pan.value.y
+  const { k, tx, ty } = camera.value
   const toScreen = (p: Point): Point => ({ x: p.x * k + tx, y: p.y * k + ty })
   const fromScreen = (p: Point): Point => ({ x: (p.x - tx) / k, y: (p.y - ty) / k })
-  return { pxPerMinute: k, toScreen, fromScreen }
+  return { toScreen, fromScreen }
 })
 
-/** Zoom to `target`, keeping the point under `at` (screen) where it is. */
-function zoomAt(at: Point, target: number) {
-  const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, target))
-  const f = z / zoom.value
-  pan.value = { x: at.x - (at.x - pan.value.x) * f, y: at.y - (at.y - pan.value.y) * f }
-  zoom.value = z
+const isCentered = computed(() => {
+  const c = camera.value
+  const f = fit.value
+  return Math.abs(c.k / f.k - 1) < 1e-3 && Math.abs(c.tx - f.tx) < 0.5 && Math.abs(c.ty - f.ty) < 0.5
+})
+
+function centerView() {
+  camera.value = { ...fit.value }
+}
+
+/** Set when a drag switches to the Free view, so the view doesn't jump under the pointer. */
+let keepCamera = false
+// Recenter when what's shown changes: another view, a city added or removed, new travel times
+// (Travel time view) or a resized window. Dragging a city never recenters.
+watch(
+  [
+    size,
+    () => props.view,
+    () => props.cities.map((c) => c.id).join(','),
+    () => (props.view === 'time' ? timeLayout.value : null),
+  ],
+  () => {
+    if (keepCamera) keepCamera = false
+    else centerView()
+  },
+  { immediate: true },
+)
+
+/** Zoom by `factor`, keeping the point under `at` (screen) where it is. */
+function zoomAt(at: Point, factor: number) {
+  const c = camera.value
+  const base = fit.value.k
+  const k = Math.min(base * MAX_ZOOM, Math.max(base * MIN_ZOOM, c.k * factor))
+  const f = k / c.k
+  camera.value = { k, tx: at.x - (at.x - c.tx) * f, ty: at.y - (at.y - c.ty) * f }
 }
 
 function onWheel(e: KonvaEventObject<WheelEvent>) {
@@ -133,43 +193,11 @@ function onWheel(e: KonvaEventObject<WheelEvent>) {
   if (!at) return
   // Trackpad pinch arrives as ctrl+wheel with small deltas; mouse wheels in lines or big pixel steps.
   const delta = e.evt.deltaMode === 1 ? e.evt.deltaY * 16 : e.evt.deltaY
-  zoomAt(at, zoom.value * Math.exp(-delta * (e.evt.ctrlKey ? 0.01 : 0.0015)))
+  zoomAt(at, Math.exp(-delta * (e.evt.ctrlKey ? 0.01 : 0.0015)))
 }
-
-/** Zoom and pan that fit every city in view, dragged ones included. Never zooms in past 1. */
-const fitAll = computed(() => {
-  const { pxPerMinute, offsetX, offsetY } = baseView.value
-  const pts = [...layout.value.positions].map(([id, p]) => {
-    const q = props.moved.get(id) ?? p
-    return { x: q.x * pxPerMinute + offsetX, y: q.y * pxPerMinute + offsetY }
-  })
-  const minX = Math.min(...pts.map((p) => p.x))
-  const maxX = Math.max(...pts.map((p) => p.x))
-  const minY = Math.min(...pts.map((p) => p.y))
-  const maxY = Math.max(...pts.map((p) => p.y))
-  const { width, height } = size.value
-  const z = Math.min(1, (width - PADDING * 2) / (maxX - minX || 1), (height - PADDING * 2) / (maxY - minY || 1))
-  return { zoom: z, pan: { x: width / 2 - z * ((minX + maxX) / 2), y: height / 2 - z * ((minY + maxY) / 2) } }
-})
-
-const isCentered = computed(
-  () =>
-    Math.abs(zoom.value - fitAll.value.zoom) < 1e-3 &&
-    Math.abs(pan.value.x - fitAll.value.pan.x) < 0.5 &&
-    Math.abs(pan.value.y - fitAll.value.pan.y) < 0.5,
-)
-
-function centerView() {
-  zoom.value = fitAll.value.zoom
-  pan.value = { ...fitAll.value.pan }
-}
-
-// A new layout (city added or removed, travel times arrived) moves every city, so the old
-// zoom/pan means nothing. Dragging doesn't change the layout.
-watch(layout, () => centerView())
 
 // Pan by dragging empty canvas (or a line). Dragging a city still moves the city.
-let panStart: { x: number; y: number; pan: Point } | null = null
+let panStart: { x: number; y: number; camera: Camera } | null = null
 /** Set once a pan has moved, so the click that ends it doesn't also clear the selection. */
 let panned = false
 
@@ -177,7 +205,7 @@ function onStageMouseDown(e: KonvaEventObject<MouseEvent>) {
   panned = false
   if (!(e.evt instanceof MouseEvent) || e.evt.button !== 0) return
   if (e.target.findAncestor('.city', true)) return
-  panStart = { x: e.evt.clientX, y: e.evt.clientY, pan: { ...pan.value } }
+  panStart = { x: e.evt.clientX, y: e.evt.clientY, camera: { ...camera.value } }
   window.addEventListener('pointermove', onPanMove)
   window.addEventListener('pointerup', onPanEnd)
 }
@@ -192,7 +220,7 @@ function onPanMove(e: PointerEvent) {
     closeMenu()
     if (container.value) container.value.style.cursor = 'grabbing'
   }
-  pan.value = { x: panStart.pan.x + dx, y: panStart.pan.y + dy }
+  camera.value = { ...panStart.camera, tx: panStart.camera.tx + dx, ty: panStart.camera.ty + dy }
 }
 
 function onPanEnd() {
@@ -203,12 +231,7 @@ function onPanEnd() {
 }
 onBeforeUnmount(onPanEnd)
 
-// The view is fitted to the computed layout only, so dragging doesn't rescale it.
-const screen = computed(() => {
-  const m = new Map<string, Point>()
-  for (const [id, p] of layout.value.positions) m.set(id, view.value.toScreen(props.moved.get(id) ?? p))
-  return m
-})
+const screen = computed(() => new Map([...positions.value].map(([id, p]) => [id, view.value.toScreen(p)])))
 
 const center = computed(() => {
   const pts = [...screen.value.values()]
@@ -218,18 +241,36 @@ const center = computed(() => {
   }
 })
 
-// --- Realistic view vs moved -------------------------------------------------
-/** The realistic view: nothing dragged yet. Shows the map; once moved, borders become ticks. */
-const showMap = computed(() => props.moved.size === 0)
+// --- Border crossings ----------------------------------------------------------
+// Without the map (Travel time, Free), a border crossing is a short line across the leg, with
+// tiny country codes on each side.
 const cityById = computed(() => new Map(props.cities.map((c) => [c.id, c])))
 
-// Border crossings, shown as a short line across a leg once the map is gone.
 const TICK_HALF = 8
-const TICK_GAP = 6 // space between a tick and the time label
+const TICK_CLEAR = 22 // from a tick to the time label: room for the country codes
+const CODE_FONT_SIZE = 9
+const CODE_GAP = 3 // between the tick and a country code
+
+function codeWidth(code: string) {
+  measureCtx.font = `600 ${CODE_FONT_SIZE}px ${LABEL_FONT_FAMILY}`
+  return Math.ceil(measureCtx.measureText(code).width)
+}
+
+/** Country code style: just above the line, in the time label's upright frame, with a white halo. */
+const codeText = {
+  y: -CODE_FONT_SIZE - 4,
+  fontSize: CODE_FONT_SIZE,
+  fontStyle: '600',
+  fontFamily: LABEL_FONT_FAMILY,
+  fill: '#475569',
+  stroke: '#ffffff',
+  strokeWidth: 3,
+  fillAfterStrokeEnabled: true,
+}
 
 /** Distance along a line of length `len` for its label: the middle, unless a tick is there. */
 function placeLabel(len: number, labelW: number, ticks: number[]): number {
-  const half = labelW / 2 + TICK_GAP
+  const half = labelW / 2 + TICK_CLEAR
   const clear = (d: number) => ticks.every((t) => Math.abs(t - d) >= half)
   const fits = (d: number) => d >= labelW / 2 + 4 && d <= len - labelW / 2 - 4
   const candidates = [len / 2, ...ticks.flatMap((t) => [t - half, t + half])].sort(
@@ -256,8 +297,10 @@ const edges = computed(() => {
       const a = screen.value.get(leg.from)!
       const b = screen.value.get(leg.to)!
       let angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
+      // Keep labels upright. Then they read from b to a, which matters for the country codes.
+      const flipped = angle > 90 || angle < -90
       if (angle > 90) angle -= 180
-      if (angle < -90) angle += 180 // keep labels upright
+      if (angle < -90) angle += 180
       const key = legKey(leg.from, leg.to)
       const label = formatDuration(leg.minutes)
       const labelW = labelWidth(label)
@@ -266,14 +309,23 @@ const edges = computed(() => {
       const uy = (b.y - a.y) / len
       const onRoute = routeKeys.value.has(key)
 
-      const tickDs = showMap.value
-        ? []
-        : borderCrossings(cityById.value.get(leg.from)!, cityById.value.get(leg.to)!).map((t) => t * len)
+      const crossings =
+        props.view === 'map' ? [] : borderCrossings(cityById.value.get(leg.from)!, cityById.value.get(leg.to)!)
+      const tickDs = crossings.map((c) => c.t * len)
       const h = onRoute ? TICK_HALF + 2 : TICK_HALF
-      const ticks = tickDs.map((d) => {
-        const x = a.x + ux * d
-        const y = a.y + uy * d
-        return [x + uy * h, y - ux * h, x - uy * h, y + ux * h] // perpendicular to the line
+      const ticks = crossings.map((c, i) => {
+        const x = a.x + ux * tickDs[i]!
+        const y = a.y + uy * tickDs[i]!
+        const left = flipped ? c.after : c.before
+        const right = flipped ? c.before : c.after
+        return {
+          points: [x + uy * h, y - ux * h, x - uy * h, y + ux * h], // perpendicular to the line
+          x,
+          y,
+          left,
+          leftW: codeWidth(left),
+          right,
+        }
       })
       const labelD = placeLabel(len, labelW, tickDs)
 
@@ -357,6 +409,16 @@ function setCursor(e: KonvaEventObject<MouseEvent>, cursor: 'hover' | 'default' 
   if (!stage) return
   stage.container().style.cursor =
     cursor === 'hover' ? (props.planMode ? 'grab' : 'pointer') : cursor
+}
+
+function onDragStart(e: KonvaEventObject<DragEvent>) {
+  setCursor(e, 'grabbing')
+  closeMenu()
+  // Moving a city breaks the Map and Travel time layouts: continue in Free from what's on screen.
+  if (props.view !== 'free') {
+    keepCamera = true
+    emit('freeze', copyPositions())
+  }
 }
 
 function onDrag(cityId: string, e: KonvaEventObject<DragEvent>) {
@@ -508,11 +570,10 @@ onBeforeUnmount(() => {
       @wheel="onWheel"
     >
       <MapBackground
-        v-if="showMap"
+        v-if="props.view === 'map'"
         :width="size.width"
         :height="size.height"
-        :cities="cities"
-        :positions="layout.positions"
+        :project="project"
         :to-screen="view.toScreen"
       />
       <v-layer>
@@ -532,19 +593,26 @@ onBeforeUnmount(() => {
           @mouseleave="hovered = null"
         />
 
-        <!-- Border crossings (only once cities have been moved and the map is gone) -->
+        <!-- Border crossings (Travel time and Free views; the Map view shows the borders) -->
         <template v-for="e in edges" :key="`${e.key}-ticks`">
-          <v-line
-            v-for="(points, i) in e.ticks"
-            :key="i"
-            :config="{
-              points,
-              stroke: colors.text,
-              strokeWidth: 2.5,
-              opacity: e.dimmed ? DIMMED_OPACITY : 1,
-              listening: false,
-            }"
-          />
+          <template v-for="(t, i) in e.ticks" :key="i">
+            <v-line
+              :config="{
+                points: t.points,
+                stroke: colors.text,
+                strokeWidth: 2.5,
+                opacity: e.dimmed ? DIMMED_OPACITY : 1,
+                listening: false,
+              }"
+            />
+            <!-- Country codes on each side of the tick, just above the line -->
+            <v-group
+              :config="{ x: t.x, y: t.y, rotation: e.angle, opacity: e.dimmed ? DIMMED_OPACITY : 1, listening: false }"
+            >
+              <v-text :config="{ ...codeText, x: -CODE_GAP - t.leftW, text: t.left }" />
+              <v-text :config="{ ...codeText, x: CODE_GAP, text: t.right }" />
+            </v-group>
+          </template>
         </template>
 
         <!-- Route direction -->
@@ -616,7 +684,7 @@ onBeforeUnmount(() => {
           @contextmenu="openMenu(n.city.id, $event)"
           @mouseenter="setCursor($event, 'hover')"
           @mouseleave="setCursor($event, 'default')"
-          @dragstart="setCursor($event, 'grabbing')"
+          @dragstart="onDragStart"
           @dragmove="onDrag(n.city.id, $event)"
           @dragend="setCursor($event, 'hover')"
         >
@@ -653,6 +721,33 @@ onBeforeUnmount(() => {
       </v-layer>
     </v-stage>
 
+    <div class="views" role="group" aria-label="View">
+      <button
+        type="button"
+        :aria-pressed="props.view === 'map'"
+        title="Cities at their real places on a map"
+        @click="selectView('map')"
+      >
+        Map
+      </button>
+      <button
+        type="button"
+        :aria-pressed="props.view === 'time'"
+        title="Line length is driving time"
+        @click="selectView('time')"
+      >
+        Travel time
+      </button>
+      <button
+        type="button"
+        :aria-pressed="props.view === 'free'"
+        title="Your own arrangement: drag cities anywhere"
+        @click="selectView('free')"
+      >
+        Free
+      </button>
+    </div>
+
     <button type="button" class="center" :disabled="isCentered" title="Fit all cities in view" @click="centerView">
       Center
     </button>
@@ -682,6 +777,14 @@ onBeforeUnmount(() => {
 .graph {
   position: absolute;
   inset: 0;
+}
+.views {
+  position: absolute;
+  left: 16px;
+  top: 12px;
+}
+.views button[aria-pressed='true'] {
+  font-weight: 700;
 }
 .center {
   position: absolute;

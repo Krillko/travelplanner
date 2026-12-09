@@ -1,6 +1,6 @@
 /**
  * Builds src/data/world-map.json: a super-simplified world map (country outlines and national
- * borders) for the background of the realistic view and for border-crossing detection.
+ * borders) for the background of the Map view and for border-crossing detection.
  *
  * Source: Natural Earth 1:50m admin-0 countries (public domain) via the world-atlas package.
  * Run: npm run build:map
@@ -32,6 +32,15 @@ interface TopoGeometry {
 
 const require = createRequire(import.meta.url)
 const topo: Topology = JSON.parse(readFileSync(require.resolve('world-atlas/countries-50m.json'), 'utf8'))
+const isoCountries: { numericToAlpha2(code: string): string | undefined } = require('i18n-iso-countries')
+
+/** ISO 3166-1 alpha-2 code for a border-crossing label, e.g. "SE". A few areas have none. */
+function countryCode(id: string | undefined, name: string): string {
+  const code = id ? isoCountries.numericToAlpha2(id) : undefined
+  if (code) return code
+  if (name === 'Kosovo') return 'XK' // user-assigned code, widely used
+  return name.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase()
+}
 
 // --- Decode quantized, delta-encoded arcs to lon/lat -------------------------------------------
 const [sx, sy] = topo.transform.scale
@@ -145,6 +154,7 @@ const weights = arcs.map(visvalingam)
 // --- Countries and the rings we keep ------------------------------------------------------------
 interface CountryIn {
   id: string
+  code: string
   name: string
   rings: number[][] // arc indices
   areaKm2: number
@@ -159,6 +169,7 @@ for (const g of topo.objects.countries.geometries) {
   const kept = rings.filter((r) => r.area >= MIN_RING_AREA_KM2 || r.area === largest)
   countries.push({
     id: g.id ?? g.properties.name,
+    code: countryCode(g.id, g.properties.name),
     name: g.properties.name,
     rings: kept.map((r) => r.ring),
     areaKm2: kept.reduce((s, r) => s + r.area, 0),
@@ -231,7 +242,7 @@ const outCountries = countries
       Math.max(...all.map((p) => p[1])),
     ]
     // Flat [lon, lat, lon, lat, …] per ring: compact, and what Konva draws from directly.
-    return { id: c.id, name: c.name, areaKm2: Math.round(c.areaKm2), bbox, rings: rings.map((r) => r.flat()) }
+    return { id: c.id, code: c.code, name: c.name, areaKm2: Math.round(c.areaKm2), bbox, rings: rings.map((r) => r.flat()) }
   })
   .filter((c) => c.rings.length > 0)
   // Smallest first, so a point-in-country lookup finds enclaves before the country around them.

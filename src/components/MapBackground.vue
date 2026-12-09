@@ -1,21 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { City, Point } from '../types'
-import { createGeoWarp } from '../lib/geoWarp'
+import type { Point } from '../types'
 import { worldMap } from '../lib/worldMap'
 
 /**
- * Super-simplified map (land, water, national borders) under the realistic view, bent so every
- * city sits exactly on its dot. Drawn on its own Konva layer, so it isn't redrawn when the rest
- * of the graph animates.
+ * Super-simplified map (land, water, national borders) under the Map view. Uses the same
+ * projection as the cities, so each sits at its real place. Drawn on its own Konva layer, so it
+ * isn't redrawn when the rest of the graph animates.
  */
 const props = defineProps<{
   width: number
   height: number
-  cities: City[]
-  /** City positions in layout (minute) space. */
-  positions: Map<string, Point>
-  /** Layout (minute) space → screen: a uniform scale plus a shift (no rotation). */
+  /** lon/lat → layout space, the same projection the cities use. */
+  project: (lon: number, lat: number) => Point
+  /** Layout space → screen: a uniform scale plus a shift (no rotation). */
   toScreen: (p: Point) => Point
 }>()
 
@@ -26,8 +24,6 @@ const colors = {
 }
 
 const MARGIN = 50 // px outside the stage still drawn
-
-const warp = computed(() => createGeoWarp(props.cities, props.positions))
 
 interface Shape {
   points: number[] // flat, layout (minute) space
@@ -45,7 +41,7 @@ function toLayout(coords: number[]): Shape {
   let maxX = -Infinity
   let maxY = -Infinity
   for (let i = 0; i < coords.length; i += 2) {
-    const p = warp.value(coords[i]!, coords[i + 1]!)
+    const p = props.project(coords[i]!, coords[i + 1]!)
     points[i] = p.x
     points[i + 1] = p.y
     minX = Math.min(minX, p.x)
@@ -56,8 +52,8 @@ function toLayout(coords: number[]): Shape {
   return { points, minX, minY, maxX, maxY }
 }
 
-/** The bent map in layout space: only recomputed when the layout changes, not on zoom/pan. */
-const warped = computed(() => ({
+/** The map in layout space: only recomputed when the projection changes, not on zoom/pan. */
+const inLayout = computed(() => ({
   land: worldMap.countries.flatMap((c) => c.rings.map(toLayout)),
   borders: worldMap.borders.map(toLayout),
 }))
@@ -80,8 +76,8 @@ const shapes = computed(() => {
     return out
   }
   return {
-    land: warped.value.land.filter(visible).map(project),
-    borders: warped.value.borders.filter(visible).map(project),
+    land: inLayout.value.land.filter(visible).map(project),
+    borders: inLayout.value.borders.filter(visible).map(project),
   }
 })
 </script>

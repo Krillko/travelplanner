@@ -6,6 +6,8 @@ import data from '../data/world-map.json'
  */
 export interface Country {
   id: string
+  /** ISO 3166-1 alpha-2, e.g. "SE" (a few areas without one get a short name instead). */
+  code: string
   name: string
   areaKm2: number
   bbox: [number, number, number, number] // minLon, minLat, maxLon, maxLat
@@ -78,33 +80,43 @@ export function countryOf(lon: number, lat: number): Country | null {
 }
 
 const SAMPLES = 200
-const crossingCache = new Map<string, number[]>()
+
+export interface Crossing {
+  /** Position along the line from a to b, 0–1. */
+  t: number
+  /** Country codes on the a side and the b side. */
+  before: string
+  after: string
+}
+
+const crossingCache = new Map<string, Crossing[]>()
 
 /**
- * Where the straight line from a to b changes country, as fractions 0–1 along the line.
- * An approximation: the road may cross elsewhere. A change across water (e.g. Malmö →
- * Copenhagen) is placed in the middle of the water.
+ * Where the straight line from a to b changes country. An approximation: the road may cross
+ * elsewhere. A change across water (e.g. Malmö → Copenhagen) is placed in the middle of the water.
  */
-export function borderCrossings(a: { lon: number; lat: number }, b: { lon: number; lat: number }): number[] {
+export function borderCrossings(a: { lon: number; lat: number }, b: { lon: number; lat: number }): Crossing[] {
   const key = `${a.lon},${a.lat}|${b.lon},${b.lat}`
   const cached = crossingCache.get(key)
   if (cached) return cached
 
-  const ids: (string | null)[] = []
+  const found: (Country | null)[] = []
   for (let i = 0; i <= SAMPLES; i++) {
     const t = i / SAMPLES
-    ids.push(countryAt(a.lon + (b.lon - a.lon) * t, a.lat + (b.lat - a.lat) * t)?.id ?? null)
+    found.push(countryAt(a.lon + (b.lon - a.lon) * t, a.lat + (b.lat - a.lat) * t))
   }
-  ids[0] = countryOf(a.lon, a.lat)?.id ?? null
-  ids[SAMPLES] = countryOf(b.lon, b.lat)?.id ?? null
+  found[0] = countryOf(a.lon, a.lat)
+  found[SAMPLES] = countryOf(b.lon, b.lat)
 
-  const out: number[] = []
-  let current: string | null = null
+  const out: Crossing[] = []
+  let current: Country | null = null
   let lastLand = -1
-  ids.forEach((id, i) => {
-    if (id === null) return // water
-    if (current !== null && id !== current) out.push((lastLand + i) / 2 / SAMPLES)
-    current = id
+  found.forEach((country, i) => {
+    if (country === null) return // water
+    if (current !== null && country.id !== current.id) {
+      out.push({ t: (lastLand + i) / 2 / SAMPLES, before: current.code, after: country.code })
+    }
+    current = country
     lastLand = i
   })
   crossingCache.set(key, out)

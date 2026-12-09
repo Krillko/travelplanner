@@ -14,17 +14,20 @@ rebuilt in **Nuxt**.
 
 ## Product decisions
 
-- **Not a map.** No map tiles and no geographic scale. Real lat/lon is only used to orient the
-  layout loosely (north up, cities roughly where you'd expect). Don't add a distance or scale bar;
-  this will never be a realistic map. (The only map is the super-simplified background below.)
-- **Line length = driving time**, not kilometres. The layout (`src/lib/layout.ts`) places cities so
-  drawn lines are to scale with travel time.
+- **Three views, because one picture can't do both**: a realistic map and lines to scale with
+  travel time are impossible at the same time (bending the map to fit the time layout was tried
+  and dropped: flips, shears and heavy distortion, e.g. Stockholm–Helsinki is 18h for ~400 km).
+  See "Views" below.
+- **No map tiles, no distance or scale bar.** The only map is the super-simplified background of
+  the Map view.
+- **Line length = driving time** only in the Travel time view (`layoutByTravelTime` in
+  `src/lib/layout.ts`).
 - **Not every leg is drawn.** A leg is hidden when driving via another city takes at most 5%
   longer (e.g. Stockholm–Gothenburg passes Jönköping). Otherwise an exact time-scaled layout is
   impossible and the graph gets cluttered. The time is still used for routes
   (`src/lib/network.ts`).
 - **Selected city** = last clicked city, in either mode. It shows lines to *all* other cities
-  (including hidden legs, which are not to scale); every other line is dimmed. Clicking empty
+  (including hidden legs, which are not to scale even in the Travel time view); every other line is dimmed. Clicking empty
   canvas, focusing the city search or adding a city clears the selection.
 - **Travel times** are typical driving times, not live traffic, rounded to 15 min (min 15 min).
 
@@ -55,31 +58,36 @@ rebuilt in **Nuxt**.
   start city). Removing a city also removes it from the route. Right-click never selects or adds.
 - A city within ~0.05° of an existing one counts as the same place (no duplicates).
 
-## Realistic view: background map and borders
+## Views: Map / Travel time / Free
 
-- **Realistic view** = the computed layout, before any city has been dragged. It shows a
-  super-simplified map behind the graph: land, water and national borders only, straight lines,
-  ~100 points per country (Natural Earth 1:50m via `world-atlas`, simplified by
-  `scripts/build-map.ts` so shared borders stay identical for both countries).
-- The map is **bent so every city sits exactly on its dot** (`src/lib/geoWarp.ts`: similarity fit
-  + thin-plate spline). It is a time map: areas that are slow to drive through get stretched.
-- **Once any city is dragged**, the map disappears. Border crossings are then shown as a short line
-  across each drawn line, and time labels move aside so they never cover one.
-- Crossing positions come from the **straight line between the two cities** (not the road), and a
-  country change across water (Malmö → Copenhagen) is marked mid-water
+Selector at the top left of the canvas; the chosen view is kept in localStorage.
+
+- **Map** (default): every city at its real place (`geoProjection`: equirectangular, north up,
+  centred on the start city) on a super-simplified map: land, water and national borders only,
+  straight lines, ~100 points per country (Natural Earth 1:50m via `world-atlas`, simplified by
+  `scripts/build-map.ts` so shared borders stay identical for both countries). The map is never
+  bent. Lines show driving time in their labels but are not to scale.
+- **Travel time**: no map; the time layout, lines to scale with driving time.
+- **Free**: no map; the user's own arrangement, kept in localStorage. **Dragging a city in Map or
+  Travel time switches to Free**, starting from what was on screen (replacing an earlier Free
+  arrangement). Picking Free the first time also starts from the current view. A city added later
+  starts at its Map position. Picking Map or Travel time is the reset; Free stays saved meanwhile.
+- **Border crossings** (Travel time and Free only; the Map shows the borders): a short line across
+  each drawn line, with tiny ISO country codes on each side (`SE │ NO`). Time labels move aside so
+  they never cover one. Positions come from the **straight line between the two cities** (not the
+  road), and a country change across water (Malmö → Copenhagen) is marked mid-water
   (`borderCrossings` in `src/lib/worldMap.ts`).
-- **A first test, to be revisited in Nuxt** (server API for the countries in view instead of the
-  bundled world file); see FUTURE.md.
+- **The map is a first test, to be revisited in Nuxt** (server API for the countries in view
+  instead of the bundled world file); see FUTURE.md.
 
 ## Zoom and pan
 
 - Scroll wheel / trackpad zooms around the pointer (pinch too); dragging empty canvas pans.
   Dragging a city still moves the city.
 - Zoom only changes distances: dots, names, labels, arrows and line widths keep their size.
-- **Center** (bottom left of the canvas) fits every city, dragged ones included, without zooming in
-  past the default view. Greyed out when the view already fits.
-- A new layout (city added or removed, travel times arrived) recenters the view. Zoom and pan are
-  not saved.
+- **Center** (bottom left of the canvas) fits every city in view. Greyed out when it already fits.
+- Switching view, adding or removing a city, new travel times (Travel time view) or resizing the
+  window recenters. Dragging a city never does. Zoom and pan are not saved.
 
 ## Modes
 
@@ -89,10 +97,9 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
   fixed start city.
 - **plan** – clicking only selects.
 - **Both modes**: clicking selects the city, and cities can be dragged (a drag is not a click, so
-  it never adds a stop). Dragging deliberately breaks the time scale, and moved lines are drawn
-  normally (not dashed). "Reset layout" restores the computed positions.
-  Dragged positions are kept in localStorage (layout/minute space, by city id), so the layout
-  itself must stay deterministic (seeded shuffle in `src/lib/layout.ts`).
+  it never adds a stop). Dragging switches to the Free view (see Views); moved lines are drawn
+  normally (not dashed). The time layout is deterministic (seeded shuffle in `src/lib/layout.ts`),
+  so the Travel time view looks the same on every load.
 
 ## Route list
 

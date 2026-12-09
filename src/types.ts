@@ -3,7 +3,7 @@ export interface City {
   name: string
   /** Longer name for search results, e.g. "Lund, Skåne, Sweden". */
   label?: string
-  /** Real-world position, only used to orient the layout loosely like a map. */
+  /** Real-world position: where the Map view puts the city, and how the time layout is oriented. */
   lat: number
   lon: number
 }
@@ -19,3 +19,6 @@ export interface Point {
   x: number
   y: number
 }
+
+/** How the cities are placed: real places on a map, to scale with travel time, or by hand. */
+export type View = 'map' | 'time' | 'free'

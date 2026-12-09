@@ -7,8 +7,8 @@ import { cities as demoCities, legs as demoLegs, startCityId } from './data/trip
 import { buildNetwork, legKey } from './lib/network'
 import { createOrsProvider } from './lib/providers/ors'
 import { TravelTimeCache } from './lib/travelTimes'
-import { loadCities, loadMoved, saveCities, saveMoved } from './lib/cityStore'
-import type { City, Point } from './types'
+import { loadCities, loadFree, loadView, saveCities, saveFree, saveView } from './lib/cityStore'
+import type { City, Point, View } from './types'
 
 // --- Cities and travel times ------------------------------------------------
 const orsKey = import.meta.env.VITE_ORS_API_KEY
@@ -85,7 +85,7 @@ function removeCity(id: string) {
   addedCities.value = addedCities.value.filter((c) => c.id !== id)
   stops.value = stops.value.filter((s, i) => i === 0 || s.cityId !== id)
   mergeRepeats()
-  moved.value.delete(id)
+  free.value.delete(id)
   if (selectedId.value === id) selectedId.value = null
 }
 
@@ -93,7 +93,8 @@ function removeCity(id: string) {
 function clearCities() {
   addedCities.value = []
   selectedId.value = null
-  resetLayout()
+  free.value = new Map()
+  if (view.value === 'free') view.value = 'map'
   reset()
 }
 
@@ -111,17 +112,28 @@ function selectCity(id: string) {
   if (mode.value === 'add') addStop(id)
 }
 
-// --- Hand-moved cities --------------------------------------------------------
-/** Dragged positions, persisted in localStorage. */
-const moved = ref(loadMoved())
-watch(moved, (m) => saveMoved(m), { deep: true })
+// --- View: Map / Travel time / Free --------------------------------------------
+const view = ref<View>(loadView())
+watch(view, (v) => saveView(v))
 
-function moveCity(id: string, position: Point) {
-  moved.value.set(id, position)
+/** Positions in the Free view, persisted in localStorage. */
+const free = ref(loadFree())
+watch(free, (m) => saveFree(m), { deep: true })
+
+/** Start a Free arrangement from what was on screen (dragging a city in Map or Travel time). */
+function freeze(positions: Map<string, Point>) {
+  free.value = positions
+  view.value = 'free'
 }
 
-function resetLayout() {
-  moved.value = new Map()
+function moveCity(id: string, position: Point) {
+  free.value.set(id, position)
+}
+
+const viewHint: Record<View, string> = {
+  map: 'Cities at their real places. Lines show driving time but are not to scale.',
+  time: 'Line length is driving time, not distance.',
+  free: 'Your own arrangement: drag cities anywhere.',
 }
 
 // --- Route ------------------------------------------------------------------
@@ -193,7 +205,7 @@ const routeSegments = computed(() =>
   <main class="app">
     <header class="header">
       <h1>Road trip planner</h1>
-      <p>Line length is driving time, not distance. Click a city to see all its connections.</p>
+      <p>{{ viewHint[view] }} Click a city to see all its connections.</p>
     </header>
 
     <section class="canvas">
@@ -206,10 +218,12 @@ const routeSegments = computed(() =>
         :stops="stopIds"
         :route-segments="routeSegments"
         :plan-mode="mode === 'plan'"
-        :moved="moved"
+        v-model:view="view"
+        :free="free"
         @select="selectCity"
         @deselect="selectedId = null"
         @move="moveCity"
+        @freeze="freeze"
         @remove="removeCity"
       />
     </section>
@@ -240,9 +254,8 @@ const routeSegments = computed(() =>
         </div>
         <p class="hint">
           {{ mode === 'add' ? 'Click cities to add them to the route.' : 'Click cities to look around.' }}
-          Drag cities to rearrange.
+          Dragging a city switches to the Free view.
         </p>
-        <button type="button" :disabled="moved.size === 0" @click="resetLayout">Reset layout</button>
       </div>
 
       <RouteList
