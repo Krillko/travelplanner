@@ -9,12 +9,14 @@ rebuilt in **Nuxt**.
 - Vue 3 + Vite, **TypeScript only** (strict). No `.js` source files.
 - Canvas: **Konva** via `vue-konva` (works in Nuxt as a client-only component).
 - `npm run dev` · `npm run typecheck` · `npm run build`
+- `npm run build:map` regenerates `src/data/world-map.json` (committed; only needed when changing
+  the map simplification in `scripts/build-map.ts`).
 
 ## Product decisions
 
 - **Not a map.** No map tiles and no geographic scale. Real lat/lon is only used to orient the
   layout loosely (north up, cities roughly where you'd expect). Don't add a distance or scale bar;
-  this will never be a realistic map.
+  this will never be a realistic map. (The only map is the super-simplified background below.)
 - **Line length = driving time**, not kilometres. The layout (`src/lib/layout.ts`) places cities so
   drawn lines are to scale with travel time.
 - **Not every leg is drawn.** A leg is hidden when driving via another city takes at most 5%
@@ -52,6 +54,20 @@ rebuilt in **Nuxt**.
 - Right-click a city on the canvas for its context menu (for now only "Remove"; disabled for the
   start city). Removing a city also removes it from the route. Right-click never selects or adds.
 - A city within ~0.05° of an existing one counts as the same place (no duplicates).
+
+## Realistic view: background map and borders
+
+- **Realistic view** = the computed layout, before any city has been dragged. It shows a
+  super-simplified map behind the graph: land, water and national borders only, straight lines,
+  ~100 points per country (Natural Earth 1:50m via `world-atlas`, simplified by
+  `scripts/build-map.ts` so shared borders stay identical for both countries).
+- The map is **bent so every city sits exactly on its dot** (`src/lib/geoWarp.ts`: similarity fit
+  + thin-plate spline). It is a time map: areas that are slow to drive through get stretched.
+- **Once any city is dragged**, the map disappears. Border crossings are then shown as a short line
+  across each drawn line, and time labels move aside so they never cover one.
+- Crossing positions come from the **straight line between the two cities** (not the road), and a
+  country change across water (Malmö → Copenhagen) is marked mid-water
+  (`borderCrossings` in `src/lib/worldMap.ts`).
 
 ## Modes
 

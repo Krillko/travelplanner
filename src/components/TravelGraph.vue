@@ -5,6 +5,8 @@ import type { City, Leg, Point } from '../types'
 import { layoutByTravelTime } from '../lib/layout'
 import { formatDuration } from '../lib/format'
 import { legKey } from '../lib/network'
+import { borderCrossings } from '../lib/worldMap'
+import MapBackground from './MapBackground.vue'
 
 const props = defineProps<{
   cities: City[]
@@ -37,6 +39,7 @@ const emit = defineEmits<{
 const DIMMED_OPACITY = 0.15
 
 const PADDING = 90
+const MIN_SPAN_MINUTES = 240
 // Time labels: as small as stays readable, each pill fitted to its text.
 const LABEL_FONT_SIZE = 11
 const LABEL_FONT_FAMILY = 'system-ui, sans-serif'
@@ -85,9 +88,10 @@ const view = computed(() => {
   const minY = Math.min(...pts.map((p) => p.y))
   const maxY = Math.max(...pts.map((p) => p.y))
   const { width, height } = size.value
+  // A minimum span, so a lone city (or two close ones) still shows some map around it.
   const pxPerMinute = Math.min(
-    (width - PADDING * 2) / Math.max(maxX - minX, 1),
-    (height - PADDING * 2) / Math.max(maxY - minY, 1),
+    (width - PADDING * 2) / Math.max(maxX - minX, MIN_SPAN_MINUTES),
+    (height - PADDING * 2) / Math.max(maxY - minY, MIN_SPAN_MINUTES),
   )
   const offsetX = (width - (maxX - minX) * pxPerMinute) / 2 - minX * pxPerMinute
   const offsetY = (height - (maxY - minY) * pxPerMinute) / 2 - minY * pxPerMinute
@@ -111,6 +115,26 @@ const center = computed(() => {
   }
 })
 
+// --- Realistic view vs moved -------------------------------------------------
+/** The realistic view: nothing dragged yet. Shows the map; once moved, borders become ticks. */
+const showMap = computed(() => props.moved.size === 0)
+const cityById = computed(() => new Map(props.cities.map((c) => [c.id, c])))
+
+// Border crossings, shown as a short line across a leg once the map is gone.
+const TICK_HALF = 8
+const TICK_GAP = 6 // space between a tick and the time label
+
+/** Distance along a line of length `len` for its label: the middle, unless a tick is there. */
+function placeLabel(len: number, labelW: number, ticks: number[]): number {
+  const half = labelW / 2 + TICK_GAP
+  const clear = (d: number) => ticks.every((t) => Math.abs(t - d) >= half)
+  const fits = (d: number) => d >= labelW / 2 + 4 && d <= len - labelW / 2 - 4
+  const candidates = [len / 2, ...ticks.flatMap((t) => [t - half, t + half])].sort(
+    (p, q) => Math.abs(p - len / 2) - Math.abs(q - len / 2),
+  )
+  return candidates.find((d) => fits(d) && clear(d)) ?? len / 2
+}
+
 // --- Shapes -----------------------------------------------------------------
 const hovered = ref<string | null>(null)
 
@@ -133,14 +157,34 @@ const edges = computed(() => {
       if (angle < -90) angle += 180 // keep labels upright
       const key = legKey(leg.from, leg.to)
       const label = formatDuration(leg.minutes)
+      const labelW = labelWidth(label)
+      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1
+      const ux = (b.x - a.x) / len
+      const uy = (b.y - a.y) / len
+      const onRoute = routeKeys.value.has(key)
+
+      const tickDs = showMap.value
+        ? []
+        : borderCrossings(cityById.value.get(leg.from)!, cityById.value.get(leg.to)!).map((t) => t * len)
+      const h = onRoute ? TICK_HALF + 2 : TICK_HALF
+      const ticks = tickDs.map((d) => {
+        const x = a.x + ux * d
+        const y = a.y + uy * d
+        return [x + uy * h, y - ux * h, x - uy * h, y + ux * h] // perpendicular to the line
+      })
+      const labelD = placeLabel(len, labelW, tickDs)
+
       return {
         key,
+        from: leg.from,
         points: [a.x, a.y, b.x, b.y],
-        mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        mid: { x: a.x + ux * labelD, y: a.y + uy * labelD },
+        labelD,
         angle,
         label,
-        labelW: labelWidth(label),
-        onRoute: routeKeys.value.has(key),
+        labelW,
+        ticks,
+        onRoute,
         selected: touches(leg, sel),
         dimmed: sel !== null && !touches(leg, sel),
       }
@@ -257,7 +301,8 @@ onBeforeUnmount(() => {
   reducedMotionQuery.removeEventListener('change', onReducedMotionChange)
 })
 
-const labelWidths = computed(() => new Map(edges.value.map((e) => [e.key, e.labelW])))
+/** Where each line's time label sits, so the arrows can keep clear of it. */
+const labelPlacement = computed(() => new Map(edges.value.map((e) => [e.key, e])))
 const arrows = computed(() => {
   const out: { key: string; x: number; y: number; rotation: number; opacity: number }[] = []
   props.routeSegments.forEach((seg, si) => {
@@ -268,11 +313,14 @@ const arrows = computed(() => {
     const uy = (b.y - a.y) / len
     const rotation = (Math.atan2(uy, ux) * 180) / Math.PI + 90 // triangle points up by default
     const dimmed = props.selectedId !== null && seg.from !== props.selectedId && seg.to !== props.selectedId
-    const clearOfLabel = (labelWidths.value.get(legKey(seg.from, seg.to)) ?? 40) / 2 + 10
+    const placed = labelPlacement.value.get(legKey(seg.from, seg.to))
+    const clearOfLabel = (placed?.labelW ?? 40) / 2 + 10
+    // The label's distance from seg.from (the line may be drawn in the other direction).
+    const labelD = !placed ? len / 2 : placed.from === seg.from ? placed.labelD : len - placed.labelD
     let k = 0
     for (let d = ARROW_MARGIN + arrowPhase.value; d <= len - ARROW_MARGIN; d += ARROW_SPACING) {
       // Distance to the nearest place an arrow must not be: segment ends or the label.
-      const room = Math.min(d - ARROW_MARGIN, len - ARROW_MARGIN - d, Math.abs(d - len / 2) - clearOfLabel)
+      const room = Math.min(d - ARROW_MARGIN, len - ARROW_MARGIN - d, Math.abs(d - labelD) - clearOfLabel)
       if (room <= 0) continue
       const fade = Math.min(room / ARROW_FADE, 1)
       out.push({
@@ -346,6 +394,14 @@ onBeforeUnmount(() => {
 <template>
   <div ref="container" class="graph">
     <v-stage :config="{ width: size.width, height: size.height }" @click="onStageClick" @tap="onStageClick">
+      <MapBackground
+        v-if="showMap"
+        :width="size.width"
+        :height="size.height"
+        :cities="cities"
+        :positions="layout.positions"
+        :to-screen="view.toScreen"
+      />
       <v-layer>
         <!-- Legs -->
         <v-line
@@ -362,6 +418,21 @@ onBeforeUnmount(() => {
           @mouseenter="hovered = e.key"
           @mouseleave="hovered = null"
         />
+
+        <!-- Border crossings (only once cities have been moved and the map is gone) -->
+        <template v-for="e in edges" :key="`${e.key}-ticks`">
+          <v-line
+            v-for="(points, i) in e.ticks"
+            :key="i"
+            :config="{
+              points,
+              stroke: colors.text,
+              strokeWidth: 2.5,
+              opacity: e.dimmed ? DIMMED_OPACITY : 1,
+              listening: false,
+            }"
+          />
+        </template>
 
         <!-- Route direction -->
         <v-regular-polygon
