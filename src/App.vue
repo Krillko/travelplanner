@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import TravelGraph from './components/TravelGraph.vue'
 import RouteList, { type RouteRow } from './components/RouteList.vue'
 import CitySearch from './components/CitySearch.vue'
@@ -7,6 +7,7 @@ import { cities as demoCities, legs as demoLegs, startCityId } from './data/trip
 import { buildNetwork, legKey } from './lib/network'
 import { createOrsProvider } from './lib/providers/ors'
 import { TravelTimeCache } from './lib/travelTimes'
+import { loadCities, saveCities } from './lib/cityStore'
 import type { City, Point } from './types'
 
 // --- Cities and travel times ------------------------------------------------
@@ -16,14 +17,20 @@ const cache = new TravelTimeCache()
 /** Bumped when the cache changes (it isn't reactive itself). */
 const cacheVersion = ref(0)
 
-const cities = ref<City[]>([...demoCities])
+const startCity = demoCities.find((c) => c.id === startCityId)!
+/** Added cities, persisted in localStorage. The start city is always there and not stored. */
+const addedCities = ref<City[]>(loadCities())
+watch(addedCities, saveCities, { deep: true })
+const cities = computed(() => [startCity, ...addedCities.value])
 
 /** API times where we have them; the hard-coded demo times fill the gaps. */
 const legs = computed(() => {
   void cacheVersion.value
   const api = cache.legs(cities.value)
   const have = new Set(api.map((l) => legKey(l.from, l.to)))
-  return [...api, ...demoLegs.filter((l) => !have.has(legKey(l.from, l.to)))]
+  const ids = new Set(cities.value.map((c) => c.id))
+  const demo = demoLegs.filter((l) => ids.has(l.from) && ids.has(l.to) && !have.has(legKey(l.from, l.to)))
+  return [...api, ...demo]
 })
 const apiLegCount = computed(() => {
   void cacheVersion.value
@@ -55,14 +62,25 @@ onMounted(fetchMissingTimes)
 const isSamePlace = (a: City, b: City) => Math.abs(a.lat - b.lat) < 0.01 && Math.abs(a.lon - b.lon) < 0.01
 
 function addCity(city: City) {
-  const existing = cities.value.find((c) => c.id === city.id || isSamePlace(c, city))
-  if (existing) {
-    selectedId.value = existing.id
-    return
-  }
-  cities.value.push(city)
-  selectedId.value = city.id
+  selectedId.value = null // no selection while adding cities
+  if (cities.value.some((c) => c.id === city.id || isSamePlace(c, city))) return // already there
+  addedCities.value.push(city)
   void fetchMissingTimes()
+}
+
+/** Adds the demo cities (the ones used while prototyping) to the list. */
+function testPopulate() {
+  const toAdd = demoCities.filter((d) => !cities.value.some((c) => c.id === d.id || isSamePlace(c, d)))
+  addedCities.value.push(...toAdd)
+  void fetchMissingTimes()
+}
+
+/** Back to just the start city. Fetched travel times stay cached. */
+function clearCities() {
+  addedCities.value = []
+  selectedId.value = null
+  resetLayout()
+  reset()
 }
 
 // --- Mode -------------------------------------------------------------------
@@ -181,7 +199,7 @@ const routeSegments = computed(() =>
 
     <aside class="route">
       <div class="cities">
-        <CitySearch :provider="provider" @pick="addCity" />
+        <CitySearch :provider="provider" @pick="addCity" @focusin="selectedId = null" />
         <p class="hint">
           <template v-if="loadingTimes">Fetching travel times…</template>
           <template v-else-if="provider">
@@ -191,6 +209,10 @@ const routeSegments = computed(() =>
         </p>
         <p v-if="timesError" class="error">
           {{ timesError }} <button type="button" @click="fetchMissingTimes">Retry</button>
+        </p>
+        <p class="buttons">
+          <button type="button" @click="testPopulate">Test populate</button>
+          <button type="button" :disabled="addedCities.length === 0" @click="clearCities">Clear all cities</button>
         </p>
       </div>
 
@@ -255,6 +277,10 @@ const routeSegments = computed(() =>
   padding-bottom: 8px;
   margin-bottom: 16px;
   border-bottom: 1px solid #e2e8f0;
+}
+.buttons {
+  display: flex;
+  gap: 8px;
 }
 .cities .hint,
 .error {

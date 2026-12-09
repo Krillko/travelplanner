@@ -71,9 +71,10 @@ function alignToGeo(ids: string[], pos: Map<string, Point>, geo: Map<string, Poi
  * exactly; with more cities an exact solution usually doesn't exist, and the
  * per-leg `error` tells you how much each line had to be stretched or squeezed.
  */
-export function layoutByTravelTime(cities: City[], legs: Leg[], iterations = 300): TimeLayout {
+export function layoutByTravelTime(cities: City[], allLegs: Leg[], iterations = 300): TimeLayout {
   const ids = cities.map((c) => c.id)
   const geo = project(cities)
+  const legs = allLegs.filter((l) => geo.has(l.from) && geo.has(l.to))
 
   // Seed: geography scaled to best match the travel times.
   let num = 0

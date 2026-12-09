@@ -35,8 +35,17 @@ const emit = defineEmits<{
 const DIMMED_OPACITY = 0.15
 
 const PADDING = 90
-const LABEL_W = 84
-const LABEL_H = 24
+// Time labels: as small as stays readable, each pill fitted to its text.
+const LABEL_FONT_SIZE = 11
+const LABEL_FONT_FAMILY = 'system-ui, sans-serif'
+const LABEL_PAD_X = 5
+const LABEL_H = 16
+
+const measureCtx = document.createElement('canvas').getContext('2d')!
+function labelWidth(text: string) {
+  measureCtx.font = `600 ${LABEL_FONT_SIZE}px ${LABEL_FONT_FAMILY}`
+  return Math.ceil(measureCtx.measureText(text).width) + LABEL_PAD_X * 2
+}
 
 const colors = {
   line: '#94a3b8',
@@ -121,12 +130,14 @@ const edges = computed(() => {
       if (angle > 90) angle -= 180
       if (angle < -90) angle += 180 // keep labels upright
       const key = legKey(leg.from, leg.to)
+      const label = formatDuration(leg.minutes)
       return {
         key,
         points: [a.x, a.y, b.x, b.y],
         mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
         angle,
-        label: formatDuration(leg.minutes),
+        label,
+        labelW: labelWidth(label),
         onRoute: routeKeys.value.has(key),
         selected: touches(leg, sel),
         dimmed: sel !== null && !touches(leg, sel),
@@ -167,6 +178,7 @@ const nodes = computed(() =>
       dx = p.x - center.value.x
       dy = p.y - center.value.y
     }
+    if (Math.hypot(dx, dy) < 0.5) dx = 1 // nothing to go on (e.g. a lone city): name to the right
     const len = Math.hypot(dx, dy) || 1
     const nx = dx / len
     const ny = dy / len
@@ -204,6 +216,7 @@ function onDrag(cityId: string, e: KonvaEventObject<DragEvent>) {
 
 // Arrowheads along the route, showing the travel direction (not just colour).
 const ARROW_SPACING = 56
+const labelWidths = computed(() => new Map(edges.value.map((e) => [e.key, e.labelW])))
 const arrows = computed(() => {
   const out: { key: string; x: number; y: number; rotation: number; dimmed: boolean }[] = []
   props.routeSegments.forEach((seg, si) => {
@@ -214,7 +227,7 @@ const arrows = computed(() => {
     const uy = (b.y - a.y) / len
     const rotation = (Math.atan2(uy, ux) * 180) / Math.PI + 90 // triangle points up by default
     const dimmed = props.selectedId !== null && seg.from !== props.selectedId && seg.to !== props.selectedId
-    const clearOfLabel = LABEL_W / 2 + 10
+    const clearOfLabel = (labelWidths.value.get(legKey(seg.from, seg.to)) ?? 40) / 2 + 10
     for (let d = 28; d <= len - 28; d += ARROW_SPACING) {
       if (Math.abs(d - len / 2) < clearOfLabel) continue
       out.push({ key: `${si}-${d}`, x: a.x + ux * d, y: a.y + uy * d, rotation, dimmed })
@@ -280,9 +293,9 @@ function onStageClick(e: KonvaEventObject<MouseEvent>) {
         >
           <v-rect
             :config="{
-              x: -LABEL_W / 2,
+              x: -e.labelW / 2,
               y: -LABEL_H / 2,
-              width: LABEL_W,
+              width: e.labelW,
               height: LABEL_H,
               cornerRadius: LABEL_H / 2,
               fill: colors.labelBg,
@@ -292,16 +305,16 @@ function onStageClick(e: KonvaEventObject<MouseEvent>) {
           />
           <v-text
             :config="{
-              x: -LABEL_W / 2,
+              x: -e.labelW / 2,
               y: -LABEL_H / 2,
-              width: LABEL_W,
+              width: e.labelW,
               height: LABEL_H,
               text: e.label,
               align: 'center',
               verticalAlign: 'middle',
-              fontSize: 13,
+              fontSize: LABEL_FONT_SIZE,
               fontStyle: '600',
-              fontFamily: 'system-ui, sans-serif',
+              fontFamily: LABEL_FONT_FAMILY,
               fill: colors.text,
             }"
           />

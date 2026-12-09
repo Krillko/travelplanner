@@ -23,7 +23,7 @@ rebuilt in **Nuxt**.
   (`src/lib/network.ts`).
 - **Selected city** = last clicked city, in either mode. It shows lines to *all* other cities
   (including hidden legs, which are not to scale); every other line is dimmed. Clicking empty
-  canvas clears the selection.
+  canvas, focusing the city search or adding a city clears the selection.
 - **Travel times** are typical driving times, not live traffic, rounded to 15 min (min 15 min).
 
 ## Travel time API
@@ -41,6 +41,14 @@ rebuilt in **Nuxt**.
 - Fetched times are cached in localStorage per coordinate pair, so each pair is fetched once.
   Adding a city costs one matrix request (new city × all cities).
 - A side project: Google accounts, if ever needed, are the owner's personal Gmail, not work.
+
+## Cities
+
+- The app starts with only the start city (Stockholm). Added cities are kept in localStorage with
+  no expiry (`src/lib/cityStore.ts`); the start city is not stored.
+- "Clear all cities" goes back to just the start city (and resets route, layout and selection).
+  Cached travel times are kept, so re-adding a city costs no API calls.
+- "Test populate" adds the prototype cities from `src/data/trip.ts`.
 
 ## Modes
 
