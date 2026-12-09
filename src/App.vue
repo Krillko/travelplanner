@@ -7,7 +7,7 @@ import { cities as demoCities, legs as demoLegs, startCityId } from './data/trip
 import { buildNetwork, legKey } from './lib/network'
 import { createOrsProvider } from './lib/providers/ors'
 import { TravelTimeCache } from './lib/travelTimes'
-import { loadCities, saveCities } from './lib/cityStore'
+import { loadCities, loadMoved, saveCities, saveMoved } from './lib/cityStore'
 import type { City, Point } from './types'
 
 // --- Cities and travel times ------------------------------------------------
@@ -110,8 +110,10 @@ function selectCity(id: string) {
   if (mode.value === 'add') addStop(id)
 }
 
-// --- Hand-moved cities (plan mode) ------------------------------------------
-const moved = ref(new Map<string, Point>())
+// --- Hand-moved cities --------------------------------------------------------
+/** Dragged positions, persisted in localStorage. */
+const moved = ref(loadMoved())
+watch(moved, (m) => saveMoved(m), { deep: true })
 
 function moveCity(id: string, position: Point) {
   moved.value.set(id, position)

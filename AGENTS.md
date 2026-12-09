@@ -63,6 +63,8 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
 - **Both modes**: clicking selects the city, and cities can be dragged (a drag is not a click, so
   it never adds a stop). Dragging deliberately breaks the time scale, and moved lines are drawn
   normally (not dashed). "Reset layout" restores the computed positions.
+  Dragged positions are kept in localStorage (layout/minute space, by city id), so the layout
+  itself must stay deterministic (seeded shuffle in `src/lib/layout.ts`).
 
 ## Route list
 

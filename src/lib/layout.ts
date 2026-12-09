@@ -71,6 +71,16 @@ function alignToGeo(ids: string[], pos: Map<string, Point>, geo: Map<string, Poi
  * exactly; with more cities an exact solution usually doesn't exist, and the
  * per-leg `error` tells you how much each line had to be stretched or squeezed.
  */
+/** Small seeded PRNG (mulberry32), so the same input always gives the same layout. */
+function seededRandom(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
 export function layoutByTravelTime(cities: City[], allLegs: Leg[], iterations = 300): TimeLayout {
   const ids = cities.map((c) => c.id)
   const geo = project(cities)
@@ -92,13 +102,15 @@ export function layoutByTravelTime(cities: City[], allLegs: Leg[], iterations = 
   const etaMax = 1 / wMin
   const etaMin = 0.01 / wMax
   const lambda = Math.log(etaMax / etaMin) / Math.max(iterations - 1, 1)
+  // Deterministic: hand-moved positions are saved in this space, so it must not shift between loads.
+  const random = seededRandom(1)
 
   const order = [...legs]
   for (let t = 0; t < iterations; t++) {
     const eta = etaMax * Math.exp(-lambda * t)
     // Shuffle so no leg systematically wins.
     for (let i = order.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1))
+      const j = Math.floor(random() * (i + 1))
       ;[order[i], order[j]] = [order[j]!, order[i]!]
     }
     for (const l of order) {
