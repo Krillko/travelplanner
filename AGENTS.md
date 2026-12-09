@@ -38,6 +38,13 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
   it never adds a stop). Dragging deliberately breaks the time scale, and moved lines are drawn
   normally (not dashed). "Reset layout" restores the computed positions.
 
+## Route list
+
+- The start city is fixed first; it can't be removed or moved.
+- Stops can be removed (×) and drag-reordered (native HTML drag and drop). Times recalculate.
+- The same city twice in a row is merged (no 0 min legs). Revisits further apart are allowed.
+- Any interaction with the list clears the selected city.
+
 ## Visual vocabulary
 
 - **Dashed lines** are reserved for something else in the future – don't use them for now.

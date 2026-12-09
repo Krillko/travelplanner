@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import TravelGraph from './components/TravelGraph.vue'
+import RouteList, { type RouteRow } from './components/RouteList.vue'
 import { cities, legs, startCityId } from './data/trip'
 import { buildNetwork } from './lib/network'
-import { formatDuration } from './lib/format'
 import type { Point } from './types'
 
 const network = buildNetwork(cities, legs)
@@ -35,22 +35,57 @@ function resetLayout() {
 }
 
 // --- Route ------------------------------------------------------------------
-const stops = ref<string[]>([startCityId])
+/** A stop has its own id, since the same city can be visited more than once. */
+interface Stop {
+  uid: number
+  cityId: string
+}
+let nextUid = 0
+const makeStop = (cityId: string): Stop => ({ uid: nextUid++, cityId })
+
+/** stops[0] is always the start city. */
+const stops = ref<Stop[]>([makeStop(startCityId)])
+const stopIds = computed(() => stops.value.map((s) => s.cityId))
 
 function addStop(id: string) {
-  if (stops.value.at(-1) === id) return // already here
-  stops.value.push(id)
+  if (stops.value.at(-1)?.cityId === id) return // already here
+  stops.value.push(makeStop(id))
+}
+
+/** The same city twice in a row is a 0 min leg: merge it. */
+function mergeRepeats() {
+  stops.value = stops.value.filter((s, i, all) => i === 0 || all[i - 1]!.cityId !== s.cityId)
+}
+
+function removeStop(index: number) {
+  if (index === 0) return
+  stops.value.splice(index, 1)
+  mergeRepeats()
+}
+
+function moveStop(from: number, to: number) {
+  if (from === 0 || to === 0) return
+  const [stop] = stops.value.splice(from, 1)
+  stops.value.splice(to, 0, stop!)
 }
 
 function reset() {
-  stops.value = [startCityId]
+  stops.value = [makeStop(startCityId)]
 }
 
 const routeLegs = computed(() =>
-  stops.value.slice(1).map((to, i) => {
-    const from = stops.value[i]!
+  stopIds.value.slice(1).map((to, i) => {
+    const from = stopIds.value[i]!
     return { from, to, minutes: network.time(from, to) }
   }),
+)
+
+const routeRows = computed<RouteRow[]>(() =>
+  stops.value.map((s, i) => ({
+    uid: s.uid,
+    name: cityName(s.cityId),
+    minutes: i === 0 ? null : routeLegs.value[i - 1]!.minutes,
+  })),
 )
 
 const totalMinutes = computed(() => routeLegs.value.reduce((s, l) => s + l.minutes, 0))
@@ -78,7 +113,7 @@ const routeSegments = computed(() =>
         :all-legs="legs"
         :selected-id="selectedId"
         :start-id="startCityId"
-        :stops="stops"
+        :stops="stopIds"
         :route-segments="routeSegments"
         :plan-mode="mode === 'plan'"
         :moved="moved"
@@ -101,22 +136,15 @@ const routeSegments = computed(() =>
         <button type="button" :disabled="moved.size === 0" @click="resetLayout">Reset layout</button>
       </div>
 
-      <h2>Route</h2>
-      <ol>
-        <li>
-          <strong>{{ cityName(startCityId) }}</strong>
-          <span class="time">start</span>
-        </li>
-        <li v-for="(l, i) in routeLegs" :key="i">
-          <strong>{{ cityName(l.to) }}</strong>
-          <span class="time">{{ formatDuration(l.minutes) }}</span>
-        </li>
-      </ol>
-      <p v-if="routeLegs.length === 0" class="hint">Click a city to add the first stop.</p>
-      <p class="total">
-        Total: <strong>{{ formatDuration(totalMinutes) }}</strong>
-      </p>
-      <button type="button" :disabled="routeLegs.length === 0" @click="reset">Reset route</button>
+      <RouteList
+        :rows="routeRows"
+        :total-minutes="totalMinutes"
+        @interact="selectedId = null"
+        @remove="removeStop"
+        @move="moveStop"
+        @dropped="mergeRepeats"
+        @reset="reset"
+      />
     </aside>
   </main>
 </template>
@@ -150,21 +178,6 @@ const routeSegments = computed(() =>
   border-left: 1px solid #e2e8f0;
   overflow-y: auto;
 }
-.route h2 {
-  margin: 0 0 8px;
-  font-size: 16px;
-}
-.route ol {
-  margin: 0;
-  padding-left: 20px;
-}
-.route li {
-  padding: 4px 0;
-}
-.route li .time {
-  float: right;
-}
-.time,
 .hint {
   color: #64748b;
 }
@@ -178,9 +191,5 @@ const routeSegments = computed(() =>
 }
 .mode .hint {
   font-size: 13px;
-}
-.total {
-  padding-top: 8px;
-  border-top: 1px solid #e2e8f0;
 }
 </style>
