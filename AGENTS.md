@@ -86,3 +86,4 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
 
 - Never commit or push unless explicitly asked.
 - Record product/UI decisions like the ones above in this file.
+- Parked ideas (not planned, not decided) go in `FUTURE.md`.
