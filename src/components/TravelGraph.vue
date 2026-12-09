@@ -3,8 +3,20 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { City, Leg, Point } from '../types'
 import { layoutByTravelTime } from '../lib/layout'
 import { formatDuration } from '../lib/format'
+import { legKey } from '../lib/network'
 
-const props = defineProps<{ cities: City[]; legs: Leg[] }>()
+const props = defineProps<{
+  cities: City[]
+  /** Legs to draw; the layout makes these lines exactly to scale. */
+  legs: Leg[]
+  startId: string
+  /** Cities in the route, in order (starting with startId). */
+  stops: string[]
+  /** legKey()s of the drawn legs the route follows. */
+  routeLegKeys: Set<string>
+}>()
+
+const emit = defineEmits<{ select: [cityId: string] }>()
 
 const PADDING = 90
 const LABEL_W = 84
@@ -13,6 +25,8 @@ const LABEL_H = 24
 const colors = {
   line: '#94a3b8',
   lineHover: '#0f172a',
+  route: '#2563eb',
+  start: '#16a34a',
   dot: '#0f172a',
   dotRing: '#ffffff',
   labelBg: '#ffffff',
@@ -86,6 +100,7 @@ const edges = computed(() =>
       angle,
       label: formatDuration(fit.leg.minutes),
       error: fit.error,
+      onRoute: props.routeLegKeys.has(legKey(fit.leg.from, fit.leg.to)),
     }
   }),
 )
@@ -93,22 +108,49 @@ const edges = computed(() =>
 const nodes = computed(() =>
   props.cities.map((city) => {
     const p = screen.value.get(city.id)!
-    // Put the name on the outside of the graph, away from the lines.
-    const dx = p.x - center.value.x
-    const dy = p.y - center.value.y
+    const isStart = city.id === props.startId
+    // Put the name on the side facing away from the city's lines
+    // (or away from the graph's centre if that's ambiguous).
+    let dx = 0
+    let dy = 0
+    for (const l of props.legs) {
+      const other = l.from === city.id ? l.to : l.to === city.id ? l.from : null
+      if (!other) continue
+      const q = screen.value.get(other)!
+      const d = Math.hypot(q.x - p.x, q.y - p.y) || 1
+      dx -= (q.x - p.x) / d
+      dy -= (q.y - p.y) / d
+    }
+    if (Math.hypot(dx, dy) < 0.3) {
+      dx = p.x - center.value.x
+      dy = p.y - center.value.y
+    }
     const len = Math.hypot(dx, dy) || 1
     const nx = dx / len
     const ny = dy / len
-    const textW = 140
+    const textW = 160
     const textH = 18
-    const anchor = { x: p.x + nx * 18, y: p.y + ny * 18 }
+    const gap = isStart ? 24 : 16
+    const anchor = { x: p.x + nx * gap, y: p.y + ny * gap }
     const align = Math.abs(nx) < 0.4 ? 'center' : nx > 0 ? 'left' : 'right'
     const x = align === 'left' ? anchor.x : align === 'right' ? anchor.x - textW : anchor.x - textW / 2
     // Above/below the dot when the name is centred, vertically centred otherwise.
     const y = align === 'center' ? (ny < 0 ? anchor.y - textH : anchor.y) : anchor.y - textH / 2
-    return { city, p, label: { x, y, width: textW, align } }
+    return {
+      city,
+      p,
+      isStart,
+      inRoute: props.stops.includes(city.id),
+      label: { x, y, width: textW, align, text: isStart ? `${city.name} (start)` : city.name },
+    }
   }),
 )
+
+// Pointer cursor over clickable cities.
+function setCursor(e: { target: { getStage(): { container(): HTMLElement } | null } }, cursor: string) {
+  const stage = e.target.getStage()
+  if (stage) stage.container().style.cursor = cursor
+}
 
 // Scale bar: 1h, or 2h/30min if that fits better.
 const scaleBar = computed(() => {
@@ -128,8 +170,8 @@ const scaleBar = computed(() => {
           :key="e.key"
           :config="{
             points: e.points,
-            stroke: hovered === e.index ? colors.lineHover : colors.line,
-            strokeWidth: hovered === e.index ? 4 : 3,
+            stroke: e.onRoute ? colors.route : hovered === e.index ? colors.lineHover : colors.line,
+            strokeWidth: e.onRoute ? 6 : hovered === e.index ? 4 : 3,
             lineCap: 'round',
             hitStrokeWidth: 20,
           }"
@@ -151,7 +193,7 @@ const scaleBar = computed(() => {
               height: LABEL_H,
               cornerRadius: LABEL_H / 2,
               fill: colors.labelBg,
-              stroke: hovered === e.index ? colors.lineHover : colors.labelBorder,
+              stroke: e.onRoute ? colors.route : hovered === e.index ? colors.lineHover : colors.labelBorder,
               strokeWidth: 1,
             }"
           />
@@ -173,32 +215,43 @@ const scaleBar = computed(() => {
         </v-group>
 
         <!-- Cities -->
-        <template v-for="n in nodes" :key="n.city.id">
+        <v-group
+          v-for="n in nodes"
+          :key="n.city.id"
+          @click="emit('select', n.city.id)"
+          @tap="emit('select', n.city.id)"
+          @mouseenter="setCursor($event, 'pointer')"
+          @mouseleave="setCursor($event, 'default')"
+        >
+          <!-- Start marker -->
+          <v-circle
+            v-if="n.isStart"
+            :config="{ x: n.p.x, y: n.p.y, radius: 16, stroke: colors.start, strokeWidth: 3 }"
+          />
           <v-circle
             :config="{
               x: n.p.x,
               y: n.p.y,
               radius: 9,
-              fill: colors.dot,
+              fill: n.isStart ? colors.start : n.inRoute ? colors.route : colors.dot,
               stroke: colors.dotRing,
               strokeWidth: 3,
               shadowColor: '#000',
               shadowOpacity: 0.15,
               shadowBlur: 6,
+              hitStrokeWidth: 24,
             }"
           />
           <v-text
             :config="{
               ...n.label,
-              text: n.city.name,
               fontSize: 16,
               fontStyle: '600',
               fontFamily: 'system-ui, sans-serif',
               fill: colors.text,
-              listening: false,
             }"
           />
-        </template>
+        </v-group>
 
         <!-- Scale bar -->
         <v-group :config="{ x: 24, y: size.height - 32, listening: false }">

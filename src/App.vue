@@ -1,27 +1,93 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import TravelGraph from './components/TravelGraph.vue'
-import { cities, legs } from './data/trip'
+import { cities, legs, startCityId } from './data/trip'
+import { buildNetwork, legKey } from './lib/network'
+import { formatDuration } from './lib/format'
+
+const network = buildNetwork(cities, legs)
+const cityName = (id: string) => cities.find((c) => c.id === id)?.name ?? id
+
+// --- Route ------------------------------------------------------------------
+const stops = ref<string[]>([startCityId])
+
+function addStop(id: string) {
+  if (stops.value.at(-1) === id) return // already here
+  stops.value.push(id)
+}
+
+function reset() {
+  stops.value = [startCityId]
+}
+
+const routeLegs = computed(() =>
+  stops.value.slice(1).map((to, i) => {
+    const from = stops.value[i]!
+    return { from, to, minutes: network.time(from, to) }
+  }),
+)
+
+const totalMinutes = computed(() => routeLegs.value.reduce((s, l) => s + l.minutes, 0))
+
+/** Drawn lines the route runs along, for highlighting in the graph. */
+const routeLegKeys = computed(() => {
+  const keys = new Set<string>()
+  for (const l of routeLegs.value) {
+    const path = network.drawnPath(l.from, l.to)
+    for (let i = 1; i < path.length; i++) keys.add(legKey(path[i - 1]!, path[i]!))
+  }
+  return keys
+})
 </script>
 
 <template>
   <main class="app">
     <header class="header">
       <h1>Road trip planner</h1>
-      <p>Line length is driving time, not distance.</p>
+      <p>Line length is driving time, not distance. Click cities to add them to the trip.</p>
     </header>
+
     <section class="canvas">
-      <TravelGraph :cities="cities" :legs="legs" />
+      <TravelGraph
+        :cities="cities"
+        :legs="network.drawnLegs"
+        :start-id="startCityId"
+        :stops="stops"
+        :route-leg-keys="routeLegKeys"
+        @select="addStop"
+      />
     </section>
+
+    <aside class="route">
+      <h2>Route</h2>
+      <ol>
+        <li>
+          <strong>{{ cityName(startCityId) }}</strong>
+          <span class="time">start</span>
+        </li>
+        <li v-for="(l, i) in routeLegs" :key="i">
+          <strong>{{ cityName(l.to) }}</strong>
+          <span class="time">{{ formatDuration(l.minutes) }}</span>
+        </li>
+      </ol>
+      <p v-if="routeLegs.length === 0" class="hint">Click a city to add the first stop.</p>
+      <p class="total">
+        Total: <strong>{{ formatDuration(totalMinutes) }}</strong>
+      </p>
+      <button type="button" :disabled="routeLegs.length === 0" @click="reset">Reset</button>
+    </aside>
   </main>
 </template>
 
 <style scoped>
 .app {
   display: grid;
+  grid-template-columns: 1fr 280px;
   grid-template-rows: auto 1fr;
   height: 100vh;
 }
 .header {
+  grid-column: 1 / -1;
   padding: 20px 24px 0;
 }
 .header h1 {
@@ -36,5 +102,32 @@ import { cities, legs } from './data/trip'
 .canvas {
   position: relative;
   min-height: 0;
+}
+.route {
+  padding: 16px 24px;
+  border-left: 1px solid #e2e8f0;
+  overflow-y: auto;
+}
+.route h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+.route ol {
+  margin: 0;
+  padding-left: 20px;
+}
+.route li {
+  padding: 4px 0;
+}
+.route li .time {
+  float: right;
+}
+.time,
+.hint {
+  color: #64748b;
+}
+.total {
+  padding-top: 8px;
+  border-top: 1px solid #e2e8f0;
 }
 </style>
