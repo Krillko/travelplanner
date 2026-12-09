@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { KonvaEventObject } from 'konva/lib/Node'
 import type { City, Leg, Point } from '../types'
 import { layoutByTravelTime } from '../lib/layout'
@@ -217,10 +217,49 @@ function onDrag(cityId: string, e: KonvaEventObject<DragEvent>) {
 }
 
 // Arrowheads along the route, showing the travel direction (not just colour).
+// They move slowly forwards, fading in/out at the ends and around the time label.
 const ARROW_SPACING = 56
+const ARROW_MARGIN = 22 // keep clear of the city dots
+const ARROW_FADE = 14 // px over which an arrow fades in/out
+const ARROW_SPEED = 14 // px per second
+
+/** Current offset of the moving arrows, 0..ARROW_SPACING. */
+const arrowPhase = ref(0)
+
+const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+const reducedMotion = ref(reducedMotionQuery.matches)
+const onReducedMotionChange = (e: MediaQueryListEvent) => (reducedMotion.value = e.matches)
+reducedMotionQuery.addEventListener('change', onReducedMotionChange)
+
+let frame = 0
+let lastTime = 0
+function tick(time: number) {
+  if (lastTime) arrowPhase.value = (arrowPhase.value + ((time - lastTime) / 1000) * ARROW_SPEED) % ARROW_SPACING
+  lastTime = time
+  frame = requestAnimationFrame(tick)
+}
+function stopArrows() {
+  cancelAnimationFrame(frame)
+  frame = 0
+  lastTime = 0
+}
+// Only run the animation loop while there is a route to animate.
+watch(
+  () => props.routeSegments.length > 0 && !reducedMotion.value,
+  (run) => {
+    if (run && !frame) frame = requestAnimationFrame(tick)
+    if (!run) stopArrows()
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => {
+  stopArrows()
+  reducedMotionQuery.removeEventListener('change', onReducedMotionChange)
+})
+
 const labelWidths = computed(() => new Map(edges.value.map((e) => [e.key, e.labelW])))
 const arrows = computed(() => {
-  const out: { key: string; x: number; y: number; rotation: number; dimmed: boolean }[] = []
+  const out: { key: string; x: number; y: number; rotation: number; opacity: number }[] = []
   props.routeSegments.forEach((seg, si) => {
     const a = screen.value.get(seg.from)!
     const b = screen.value.get(seg.to)!
@@ -230,9 +269,19 @@ const arrows = computed(() => {
     const rotation = (Math.atan2(uy, ux) * 180) / Math.PI + 90 // triangle points up by default
     const dimmed = props.selectedId !== null && seg.from !== props.selectedId && seg.to !== props.selectedId
     const clearOfLabel = (labelWidths.value.get(legKey(seg.from, seg.to)) ?? 40) / 2 + 10
-    for (let d = 28; d <= len - 28; d += ARROW_SPACING) {
-      if (Math.abs(d - len / 2) < clearOfLabel) continue
-      out.push({ key: `${si}-${d}`, x: a.x + ux * d, y: a.y + uy * d, rotation, dimmed })
+    let k = 0
+    for (let d = ARROW_MARGIN + arrowPhase.value; d <= len - ARROW_MARGIN; d += ARROW_SPACING) {
+      // Distance to the nearest place an arrow must not be: segment ends or the label.
+      const room = Math.min(d - ARROW_MARGIN, len - ARROW_MARGIN - d, Math.abs(d - len / 2) - clearOfLabel)
+      if (room <= 0) continue
+      const fade = Math.min(room / ARROW_FADE, 1)
+      out.push({
+        key: `${si}-${k++}`, // stable per slot, so Konva nodes are reused while moving
+        x: a.x + ux * d,
+        y: a.y + uy * d,
+        rotation,
+        opacity: fade * (dimmed ? DIMMED_OPACITY : 1),
+      })
     }
   })
   return out
@@ -327,7 +376,7 @@ onBeforeUnmount(() => {
             fill: colors.route,
             stroke: colors.dotRing,
             strokeWidth: 2,
-            opacity: a.dimmed ? DIMMED_OPACITY : 1,
+            opacity: a.opacity,
             listening: false,
           }"
         />

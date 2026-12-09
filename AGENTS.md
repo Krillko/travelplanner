@@ -79,7 +79,8 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
 - **Don't rely on colour alone.** Target: at least deuteranomaly-safe (red–green weakness), so
   never pair red/orange with green. Every colour meaning must also be carried by shape, size,
   width, opacity or arrows:
-  - **Route (trip)**: blue, thick line, arrowheads in travel direction. Always drawn above
+  - **Route (trip)**: blue, thick line, arrowheads in travel direction that move slowly
+    forwards (still when the OS asks for reduced motion). Always drawn above
     everything else, and wins over the selection colour.
   - **Selected city**: orange large ring; its connections orange; everything else dimmed.
   - **Start city**: square marker and "(start)" in the name.
