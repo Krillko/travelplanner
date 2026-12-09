@@ -81,7 +81,8 @@ onBeforeUnmount(() => observer?.disconnect())
 // --- Layout (minute space) -> screen space ----------------------------------
 const layout = computed(() => layoutByTravelTime(props.cities, props.legs))
 
-const view = computed(() => {
+/** Fit of the computed layout to the stage (zoom 1, no pan). Dragging doesn't change it. */
+const baseView = computed(() => {
   const pts = [...layout.value.positions.values()]
   const minX = Math.min(...pts.map((p) => p.x))
   const maxX = Math.max(...pts.map((p) => p.x))
@@ -95,10 +96,112 @@ const view = computed(() => {
   )
   const offsetX = (width - (maxX - minX) * pxPerMinute) / 2 - minX * pxPerMinute
   const offsetY = (height - (maxY - minY) * pxPerMinute) / 2 - minY * pxPerMinute
-  const toScreen = (p: Point): Point => ({ x: p.x * pxPerMinute + offsetX, y: p.y * pxPerMinute + offsetY })
-  const fromScreen = (p: Point): Point => ({ x: (p.x - offsetX) / pxPerMinute, y: (p.y - offsetY) / pxPerMinute })
-  return { pxPerMinute, toScreen, fromScreen }
+  return { pxPerMinute, offsetX, offsetY }
 })
+
+// --- Zoom and pan ----------------------------------------------------------------
+// Applied in our own transform (not by scaling the Konva stage), so dots, names, labels and
+// arrows keep their size and only distances change.
+const MIN_ZOOM = 0.2
+const MAX_ZOOM = 20
+const zoom = ref(1)
+const pan = ref<Point>({ x: 0, y: 0 })
+
+/** Layout (minute) space ↔ screen, including zoom and pan. */
+const view = computed(() => {
+  const { pxPerMinute, offsetX, offsetY } = baseView.value
+  const k = pxPerMinute * zoom.value
+  const tx = offsetX * zoom.value + pan.value.x
+  const ty = offsetY * zoom.value + pan.value.y
+  const toScreen = (p: Point): Point => ({ x: p.x * k + tx, y: p.y * k + ty })
+  const fromScreen = (p: Point): Point => ({ x: (p.x - tx) / k, y: (p.y - ty) / k })
+  return { pxPerMinute: k, toScreen, fromScreen }
+})
+
+/** Zoom to `target`, keeping the point under `at` (screen) where it is. */
+function zoomAt(at: Point, target: number) {
+  const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, target))
+  const f = z / zoom.value
+  pan.value = { x: at.x - (at.x - pan.value.x) * f, y: at.y - (at.y - pan.value.y) * f }
+  zoom.value = z
+}
+
+function onWheel(e: KonvaEventObject<WheelEvent>) {
+  e.evt.preventDefault() // no page scroll
+  closeMenu()
+  const at = e.target.getStage()?.getPointerPosition()
+  if (!at) return
+  // Trackpad pinch arrives as ctrl+wheel with small deltas; mouse wheels in lines or big pixel steps.
+  const delta = e.evt.deltaMode === 1 ? e.evt.deltaY * 16 : e.evt.deltaY
+  zoomAt(at, zoom.value * Math.exp(-delta * (e.evt.ctrlKey ? 0.01 : 0.0015)))
+}
+
+/** Zoom and pan that fit every city in view, dragged ones included. Never zooms in past 1. */
+const fitAll = computed(() => {
+  const { pxPerMinute, offsetX, offsetY } = baseView.value
+  const pts = [...layout.value.positions].map(([id, p]) => {
+    const q = props.moved.get(id) ?? p
+    return { x: q.x * pxPerMinute + offsetX, y: q.y * pxPerMinute + offsetY }
+  })
+  const minX = Math.min(...pts.map((p) => p.x))
+  const maxX = Math.max(...pts.map((p) => p.x))
+  const minY = Math.min(...pts.map((p) => p.y))
+  const maxY = Math.max(...pts.map((p) => p.y))
+  const { width, height } = size.value
+  const z = Math.min(1, (width - PADDING * 2) / (maxX - minX || 1), (height - PADDING * 2) / (maxY - minY || 1))
+  return { zoom: z, pan: { x: width / 2 - z * ((minX + maxX) / 2), y: height / 2 - z * ((minY + maxY) / 2) } }
+})
+
+const isCentered = computed(
+  () =>
+    Math.abs(zoom.value - fitAll.value.zoom) < 1e-3 &&
+    Math.abs(pan.value.x - fitAll.value.pan.x) < 0.5 &&
+    Math.abs(pan.value.y - fitAll.value.pan.y) < 0.5,
+)
+
+function centerView() {
+  zoom.value = fitAll.value.zoom
+  pan.value = { ...fitAll.value.pan }
+}
+
+// A new layout (city added or removed, travel times arrived) moves every city, so the old
+// zoom/pan means nothing. Dragging doesn't change the layout.
+watch(layout, () => centerView())
+
+// Pan by dragging empty canvas (or a line). Dragging a city still moves the city.
+let panStart: { x: number; y: number; pan: Point } | null = null
+/** Set once a pan has moved, so the click that ends it doesn't also clear the selection. */
+let panned = false
+
+function onStageMouseDown(e: KonvaEventObject<MouseEvent>) {
+  panned = false
+  if (!(e.evt instanceof MouseEvent) || e.evt.button !== 0) return
+  if (e.target.findAncestor('.city', true)) return
+  panStart = { x: e.evt.clientX, y: e.evt.clientY, pan: { ...pan.value } }
+  window.addEventListener('pointermove', onPanMove)
+  window.addEventListener('pointerup', onPanEnd)
+}
+
+function onPanMove(e: PointerEvent) {
+  if (!panStart) return
+  const dx = e.clientX - panStart.x
+  const dy = e.clientY - panStart.y
+  if (!panned && Math.hypot(dx, dy) < 3) return // a click, not a pan
+  if (!panned) {
+    panned = true
+    closeMenu()
+    if (container.value) container.value.style.cursor = 'grabbing'
+  }
+  pan.value = { x: panStart.pan.x + dx, y: panStart.pan.y + dy }
+}
+
+function onPanEnd() {
+  panStart = null
+  window.removeEventListener('pointermove', onPanMove)
+  window.removeEventListener('pointerup', onPanEnd)
+  if (container.value) container.value.style.cursor = ''
+}
+onBeforeUnmount(onPanEnd)
 
 // The view is fitted to the computed layout only, so dragging doesn't rescale it.
 const screen = computed(() => {
@@ -343,6 +446,10 @@ function onCityClick(cityId: string, e: KonvaEventObject<MouseEvent>) {
 }
 
 function onStageClick(e: KonvaEventObject<MouseEvent>) {
+  if (panned) {
+    panned = false // the end of a pan, not a click
+    return
+  }
   closeMenu()
   if (isLeftClick(e) && e.target === e.target.getStage()) emit('deselect')
 }
@@ -393,7 +500,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="container" class="graph">
-    <v-stage :config="{ width: size.width, height: size.height }" @click="onStageClick" @tap="onStageClick">
+    <v-stage
+      :config="{ width: size.width, height: size.height }"
+      @click="onStageClick"
+      @tap="onStageClick"
+      @mousedown="onStageMouseDown"
+      @wheel="onWheel"
+    >
       <MapBackground
         v-if="showMap"
         :width="size.width"
@@ -497,7 +610,7 @@ onBeforeUnmount(() => {
         <v-group
           v-for="n in nodes"
           :key="n.city.id"
-          :config="{ x: n.p.x, y: n.p.y, draggable: true }"
+          :config="{ name: 'city', x: n.p.x, y: n.p.y, draggable: true }"
           @click="onCityClick(n.city.id, $event)"
           @tap="onCityClick(n.city.id, $event)"
           @contextmenu="openMenu(n.city.id, $event)"
@@ -540,6 +653,10 @@ onBeforeUnmount(() => {
       </v-layer>
     </v-stage>
 
+    <button type="button" class="center" :disabled="isCentered" title="Fit all cities in view" @click="centerView">
+      Center
+    </button>
+
     <div
       v-if="menu"
       ref="menuEl"
@@ -565,6 +682,11 @@ onBeforeUnmount(() => {
 .graph {
   position: absolute;
   inset: 0;
+}
+.center {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
 }
 .menu {
   position: absolute;

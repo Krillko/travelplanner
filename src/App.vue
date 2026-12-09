@@ -73,6 +73,7 @@ function addCity(city: City) {
 
 /** Adds the demo cities (the ones used while prototyping) to the list. */
 function testPopulate() {
+  selectedId.value = null
   const toAdd = demoCities.filter((d) => !cities.value.some((c) => c.id === d.id || isSamePlace(c, d)))
   addedCities.value.push(...toAdd)
   void fetchMissingTimes()

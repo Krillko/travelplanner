@@ -68,6 +68,18 @@ rebuilt in **Nuxt**.
 - Crossing positions come from the **straight line between the two cities** (not the road), and a
   country change across water (Malmö → Copenhagen) is marked mid-water
   (`borderCrossings` in `src/lib/worldMap.ts`).
+- **A first test, to be revisited in Nuxt** (server API for the countries in view instead of the
+  bundled world file); see FUTURE.md.
+
+## Zoom and pan
+
+- Scroll wheel / trackpad zooms around the pointer (pinch too); dragging empty canvas pans.
+  Dragging a city still moves the city.
+- Zoom only changes distances: dots, names, labels, arrows and line widths keep their size.
+- **Center** (bottom left of the canvas) fits every city, dragged ones included, without zooming in
+  past the default view. Greyed out when the view already fits.
+- A new layout (city added or removed, travel times arrived) recenters the view. Zoom and pan are
+  not saved.
 
 ## Modes
 

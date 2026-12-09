@@ -15,7 +15,7 @@ const props = defineProps<{
   cities: City[]
   /** City positions in layout (minute) space. */
   positions: Map<string, Point>
-  /** Layout (minute) space → screen. */
+  /** Layout (minute) space → screen: a uniform scale plus a shift (no rotation). */
   toScreen: (p: Point) => Point
 }>()
 
@@ -29,36 +29,61 @@ const MARGIN = 50 // px outside the stage still drawn
 
 const warp = computed(() => createGeoWarp(props.cities, props.positions))
 
-/** Flat lon/lat array → flat screen array, plus its screen bbox for culling. */
-function project(coords: number[]) {
-  const out = new Array<number>(coords.length)
+interface Shape {
+  points: number[] // flat, layout (minute) space
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
+/** Flat lon/lat array → flat layout-space array with its bbox. */
+function toLayout(coords: number[]): Shape {
+  const points = new Array<number>(coords.length)
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity
   let maxY = -Infinity
   for (let i = 0; i < coords.length; i += 2) {
-    const p = props.toScreen(warp.value(coords[i]!, coords[i + 1]!))
-    out[i] = p.x
-    out[i + 1] = p.y
+    const p = warp.value(coords[i]!, coords[i + 1]!)
+    points[i] = p.x
+    points[i + 1] = p.y
     minX = Math.min(minX, p.x)
     minY = Math.min(minY, p.y)
     maxX = Math.max(maxX, p.x)
     maxY = Math.max(maxY, p.y)
   }
-  const visible = maxX >= -MARGIN && minX <= props.width + MARGIN && maxY >= -MARGIN && minY <= props.height + MARGIN
-  return { points: out, visible }
+  return { points, minX, minY, maxX, maxY }
 }
 
-const shapes = computed(() => ({
-  land: worldMap.countries
-    .flatMap((c) => c.rings.map(project))
-    .filter((s) => s.visible)
-    .map((s) => s.points),
-  borders: worldMap.borders
-    .map(project)
-    .filter((s) => s.visible)
-    .map((s) => s.points),
+/** The bent map in layout space: only recomputed when the layout changes, not on zoom/pan. */
+const warped = computed(() => ({
+  land: worldMap.countries.flatMap((c) => c.rings.map(toLayout)),
+  borders: worldMap.borders.map(toLayout),
 }))
+
+/** Layout space → screen for the shapes in view. toScreen only scales and shifts. */
+const shapes = computed(() => {
+  const { toScreen, width, height } = props
+  const visible = (s: Shape) => {
+    const a = toScreen({ x: s.minX, y: s.minY })
+    const b = toScreen({ x: s.maxX, y: s.maxY })
+    return b.x >= -MARGIN && a.x <= width + MARGIN && b.y >= -MARGIN && a.y <= height + MARGIN
+  }
+  const project = (s: Shape) => {
+    const out = new Array<number>(s.points.length)
+    for (let i = 0; i < s.points.length; i += 2) {
+      const p = toScreen({ x: s.points[i]!, y: s.points[i + 1]! })
+      out[i] = p.x
+      out[i + 1] = p.y
+    }
+    return out
+  }
+  return {
+    land: warped.value.land.filter(visible).map(project),
+    borders: warped.value.borders.filter(visible).map(project),
+  }
+})
 </script>
 
 <template>
