@@ -24,8 +24,23 @@ rebuilt in **Nuxt**.
 - **Selected city** = last clicked city, in either mode. It shows lines to *all* other cities
   (including hidden legs, which are not to scale); every other line is dimmed. Clicking empty
   canvas clears the selection.
-- **Travel times** are rounded (to 15 min) and hard-coded in `src/data/trip.ts` until an API is
-  added. Most of them are estimates, not looked up.
+- **Travel times** are typical driving times, not live traffic, rounded to 15 min (min 15 min).
+
+## Travel time API
+
+- **openrouteservice (ORS)**, free plan, OpenStreetMap data. Chosen over Google: no billing
+  account, one provider for both city search (autocomplete) and the time matrix, and no
+  storage/caching restrictions.
+- Behind `TravelTimeProvider` (`src/lib/providers/`), so Google etc. can be added later.
+- Base URL is **api.heigit.org** (`/openrouteservice/v2/...` for routing, `/pelias/v1/...` for
+  geocoding). The old api.openrouteservice.org was shut down in Nov 2026 and returns 410; most
+  docs and examples online still use it.
+- Key: `VITE_ORS_API_KEY` in `.env.local` (see `.env.example`). Without a key the app runs on the
+  hard-coded demo times in `src/data/trip.ts`. In this Vue test the key is visible in the
+  browser; in Nuxt it must move behind a server route.
+- Fetched times are cached in localStorage per coordinate pair, so each pair is fetched once.
+  Adding a city costs one matrix request (new city × all cities).
+- A side project: Google accounts, if ever needed, are the owner's personal Gmail, not work.
 
 ## Modes
 

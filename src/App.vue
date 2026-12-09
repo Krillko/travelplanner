@@ -1,13 +1,69 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import TravelGraph from './components/TravelGraph.vue'
 import RouteList, { type RouteRow } from './components/RouteList.vue'
-import { cities, legs, startCityId } from './data/trip'
-import { buildNetwork } from './lib/network'
-import type { Point } from './types'
+import CitySearch from './components/CitySearch.vue'
+import { cities as demoCities, legs as demoLegs, startCityId } from './data/trip'
+import { buildNetwork, legKey } from './lib/network'
+import { createOrsProvider } from './lib/providers/ors'
+import { TravelTimeCache } from './lib/travelTimes'
+import type { City, Point } from './types'
 
-const network = buildNetwork(cities, legs)
-const cityName = (id: string) => cities.find((c) => c.id === id)?.name ?? id
+// --- Cities and travel times ------------------------------------------------
+const orsKey = import.meta.env.VITE_ORS_API_KEY
+const provider = orsKey ? createOrsProvider(orsKey) : null
+const cache = new TravelTimeCache()
+/** Bumped when the cache changes (it isn't reactive itself). */
+const cacheVersion = ref(0)
+
+const cities = ref<City[]>([...demoCities])
+
+/** API times where we have them; the hard-coded demo times fill the gaps. */
+const legs = computed(() => {
+  void cacheVersion.value
+  const api = cache.legs(cities.value)
+  const have = new Set(api.map((l) => legKey(l.from, l.to)))
+  return [...api, ...demoLegs.filter((l) => !have.has(legKey(l.from, l.to)))]
+})
+const apiLegCount = computed(() => {
+  void cacheVersion.value
+  return cache.legs(cities.value).length
+})
+
+const network = computed(() => buildNetwork(cities.value, legs.value))
+const cityName = (id: string) => cities.value.find((c) => c.id === id)?.name ?? id
+
+const loadingTimes = ref(false)
+const timesError = ref<string | null>(null)
+
+async function fetchMissingTimes() {
+  if (!provider || cache.missing(cities.value).length === 0) return
+  loadingTimes.value = true
+  timesError.value = null
+  try {
+    await cache.fill(cities.value, provider)
+    cacheVersion.value++
+  } catch (e) {
+    timesError.value = (e as Error).message
+  } finally {
+    loadingTimes.value = false
+  }
+}
+
+onMounted(fetchMissingTimes)
+
+const isSamePlace = (a: City, b: City) => Math.abs(a.lat - b.lat) < 0.01 && Math.abs(a.lon - b.lon) < 0.01
+
+function addCity(city: City) {
+  const existing = cities.value.find((c) => c.id === city.id || isSamePlace(c, city))
+  if (existing) {
+    selectedId.value = existing.id
+    return
+  }
+  cities.value.push(city)
+  selectedId.value = city.id
+  void fetchMissingTimes()
+}
 
 // --- Mode -------------------------------------------------------------------
 /** add: clicking a city adds it to the route. plan: clicks only select; cities can be dragged. */
@@ -76,7 +132,7 @@ function reset() {
 const routeLegs = computed(() =>
   stopIds.value.slice(1).map((to, i) => {
     const from = stopIds.value[i]!
-    return { from, to, minutes: network.time(from, to) }
+    return { from, to, minutes: network.value.time(from, to) }
   }),
 )
 
@@ -93,7 +149,7 @@ const totalMinutes = computed(() => routeLegs.value.reduce((s, l) => s + l.minut
 /** Drawn lines the route runs along, in travel order, for highlighting in the graph. */
 const routeSegments = computed(() =>
   routeLegs.value.flatMap((l) => {
-    const path = network.drawnPath(l.from, l.to)
+    const path = network.value.drawnPath(l.from, l.to)
     return path.slice(1).map((to, i) => ({ from: path[i]!, to }))
   }),
 )
@@ -124,6 +180,20 @@ const routeSegments = computed(() =>
     </section>
 
     <aside class="route">
+      <div class="cities">
+        <CitySearch :provider="provider" @pick="addCity" />
+        <p class="hint">
+          <template v-if="loadingTimes">Fetching travel times…</template>
+          <template v-else-if="provider">
+            Times: openrouteservice ({{ apiLegCount }} of {{ (cities.length * (cities.length - 1)) / 2 }} pairs)
+          </template>
+          <template v-else>Times: hard-coded demo estimates</template>
+        </p>
+        <p v-if="timesError" class="error">
+          {{ timesError }} <button type="button" @click="fetchMissingTimes">Retry</button>
+        </p>
+      </div>
+
       <div class="mode">
         <div class="segmented" role="group" aria-label="Mode">
           <button type="button" :aria-pressed="mode === 'add'" @click="mode = 'add'">Add</button>
@@ -180,6 +250,18 @@ const routeSegments = computed(() =>
 }
 .hint {
   color: #64748b;
+}
+.cities {
+  padding-bottom: 8px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid #e2e8f0;
+}
+.cities .hint,
+.error {
+  font-size: 13px;
+}
+.error {
+  color: #b91c1c;
 }
 .mode {
   padding-bottom: 16px;

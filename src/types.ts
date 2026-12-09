@@ -1,6 +1,8 @@
 export interface City {
   id: string
   name: string
+  /** Longer name for search results, e.g. "Lund, Skåne, Sweden". */
+  label?: string
   /** Real-world position, only used to orient the layout loosely like a map. */
   lat: number
   lon: number
