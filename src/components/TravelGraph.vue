@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { KonvaEventObject } from 'konva/lib/Node'
 import type { City, Leg, Point } from '../types'
 import { layoutByTravelTime } from '../lib/layout'
@@ -30,6 +30,8 @@ const emit = defineEmits<{
   /** Click on empty canvas. */
   deselect: []
   move: [cityId: string, position: Point]
+  /** "Remove" in a city's context menu. */
+  remove: [cityId: string]
 }>()
 
 const DIMMED_OPACITY = 0.15
@@ -236,9 +238,60 @@ const arrows = computed(() => {
   return out
 })
 
-function onStageClick(e: KonvaEventObject<MouseEvent>) {
-  if (e.target === e.target.getStage()) emit('deselect')
+// Konva fires click for every mouse button; only the left one selects. (Taps have no button.)
+const isLeftClick = (e: KonvaEventObject<MouseEvent>) => !(e.evt instanceof MouseEvent) || e.evt.button === 0
+
+function onCityClick(cityId: string, e: KonvaEventObject<MouseEvent>) {
+  if (isLeftClick(e)) emit('select', cityId)
 }
+
+function onStageClick(e: KonvaEventObject<MouseEvent>) {
+  closeMenu()
+  if (isLeftClick(e) && e.target === e.target.getStage()) emit('deselect')
+}
+
+// --- Context menu (right click on a city) -----------------------------------
+const MENU_W = 140
+const MENU_H = 40
+const menu = ref<{ cityId: string; x: number; y: number } | null>(null)
+const menuEl = ref<HTMLDivElement>()
+
+async function openMenu(cityId: string, e: KonvaEventObject<MouseEvent>) {
+  e.evt.preventDefault() // no browser menu
+  const pos = e.target.getStage()?.getPointerPosition()
+  if (!pos) return
+  menu.value = {
+    cityId,
+    x: Math.min(pos.x, size.value.width - MENU_W - 4),
+    y: Math.min(pos.y, size.value.height - MENU_H - 4),
+  }
+  await nextTick()
+  menuEl.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+}
+
+function closeMenu() {
+  menu.value = null
+}
+
+function removeFromMenu() {
+  if (menu.value) emit('remove', menu.value.cityId)
+  closeMenu()
+}
+
+function onWindowPointerDown(e: PointerEvent) {
+  if (menu.value && !menuEl.value?.contains(e.target as Node)) closeMenu()
+}
+function onWindowKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') closeMenu()
+}
+onMounted(() => {
+  window.addEventListener('pointerdown', onWindowPointerDown)
+  window.addEventListener('keydown', onWindowKey)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', onWindowPointerDown)
+  window.removeEventListener('keydown', onWindowKey)
+})
 </script>
 
 <template>
@@ -325,8 +378,9 @@ function onStageClick(e: KonvaEventObject<MouseEvent>) {
           v-for="n in nodes"
           :key="n.city.id"
           :config="{ x: n.p.x, y: n.p.y, draggable: true }"
-          @click="emit('select', n.city.id)"
-          @tap="emit('select', n.city.id)"
+          @click="onCityClick(n.city.id, $event)"
+          @tap="onCityClick(n.city.id, $event)"
+          @contextmenu="openMenu(n.city.id, $event)"
           @mouseenter="setCursor($event, 'hover')"
           @mouseleave="setCursor($event, 'default')"
           @dragstart="setCursor($event, 'grabbing')"
@@ -365,6 +419,25 @@ function onStageClick(e: KonvaEventObject<MouseEvent>) {
 
       </v-layer>
     </v-stage>
+
+    <div
+      v-if="menu"
+      ref="menuEl"
+      class="menu"
+      role="menu"
+      :style="{ left: `${menu.x}px`, top: `${menu.y}px`, minWidth: `${MENU_W}px` }"
+      @contextmenu.prevent
+    >
+      <button
+        type="button"
+        role="menuitem"
+        :disabled="menu.cityId === startId"
+        :title="menu.cityId === startId ? 'The start city can\'t be removed' : undefined"
+        @click="removeFromMenu"
+      >
+        Remove
+      </button>
+    </div>
   </div>
 </template>
 
@@ -372,5 +445,31 @@ function onStageClick(e: KonvaEventObject<MouseEvent>) {
 .graph {
   position: absolute;
   inset: 0;
+}
+.menu {
+  position: absolute;
+  z-index: 1;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+}
+.menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  text-align: left;
+  font: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.menu button:hover:not(:disabled),
+.menu button:focus-visible {
+  background: #e2e8f0;
+}
+.menu button:disabled {
+  color: #94a3b8;
+  cursor: default;
 }
 </style>

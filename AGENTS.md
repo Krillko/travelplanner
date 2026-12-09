@@ -49,6 +49,9 @@ rebuilt in **Nuxt**.
 - "Clear all cities" goes back to just the start city (and resets route, layout and selection).
   Cached travel times are kept, so re-adding a city costs no API calls.
 - "Test populate" adds the prototype cities from `src/data/trip.ts`.
+- Right-click a city on the canvas for its context menu (for now only "Remove"; disabled for the
+  start city). Removing a city also removes it from the route. Right-click never selects or adds.
+- A city within ~0.05° of an existing one counts as the same place (no duplicates).
 
 ## Modes
 

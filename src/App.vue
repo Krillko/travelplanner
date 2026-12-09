@@ -59,7 +59,10 @@ async function fetchMissingTimes() {
 
 onMounted(fetchMissingTimes)
 
-const isSamePlace = (a: City, b: City) => Math.abs(a.lat - b.lat) < 0.01 && Math.abs(a.lon - b.lon) < 0.01
+/** Within ~3–5 km: geocoders and our demo data put a city's point in slightly different places. */
+const SAME_PLACE_DEG = 0.05
+const isSamePlace = (a: City, b: City) =>
+  Math.abs(a.lat - b.lat) < SAME_PLACE_DEG && Math.abs(a.lon - b.lon) < SAME_PLACE_DEG
 
 function addCity(city: City) {
   selectedId.value = null // no selection while adding cities
@@ -73,6 +76,16 @@ function testPopulate() {
   const toAdd = demoCities.filter((d) => !cities.value.some((c) => c.id === d.id || isSamePlace(c, d)))
   addedCities.value.push(...toAdd)
   void fetchMissingTimes()
+}
+
+/** Remove a city from the graph, and from the route wherever it's a stop. */
+function removeCity(id: string) {
+  if (id === startCityId) return
+  addedCities.value = addedCities.value.filter((c) => c.id !== id)
+  stops.value = stops.value.filter((s, i) => i === 0 || s.cityId !== id)
+  mergeRepeats()
+  moved.value.delete(id)
+  if (selectedId.value === id) selectedId.value = null
 }
 
 /** Back to just the start city. Fetched travel times stay cached. */
@@ -194,6 +207,7 @@ const routeSegments = computed(() =>
         @select="selectCity"
         @deselect="selectedId = null"
         @move="moveCity"
+        @remove="removeCity"
       />
     </section>
 
