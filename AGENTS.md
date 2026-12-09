@@ -123,6 +123,17 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
 - Design is skipped for now: plain, functional styling only. (The IVEO Design System is the
   org default once design matters.)
 
+## Repository and preview
+
+- Public repo: **github.com/Krillko/travelplanner**. Preview: **https://krillko.github.io/travelplanner/**,
+  deployed by `.github/workflows/pages.yml` on every push to `main` (so a push is a deploy).
+- The preview has `noindex, nofollow`: it's a demo for a few people, not a public site.
+- The ORS key comes from the repo secret `VITE_ORS_API_KEY` and is **built into the public page**,
+  so anyone can read it there. Accepted for now; to be solved (e.g. a Nuxt server route).
+- Commits use the GitHub noreply address (`git config user.email` in this repo), not a work or
+  personal address.
+- `base: './'` in `vite.config.ts` keeps asset paths relative for the `/travelplanner/` subpath.
+
 ## Working agreements
 
 - Never commit or push unless explicitly asked.
