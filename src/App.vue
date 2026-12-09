@@ -4,14 +4,31 @@ import TravelGraph from './components/TravelGraph.vue'
 import { cities, legs, startCityId } from './data/trip'
 import { buildNetwork, legKey } from './lib/network'
 import { formatDuration } from './lib/format'
+import type { Point } from './types'
 
 const network = buildNetwork(cities, legs)
 const cityName = (id: string) => cities.find((c) => c.id === id)?.name ?? id
+
+// --- Mode -------------------------------------------------------------------
+/** On: clicking a city adds it to the route. Off: plan mode, cities can be dragged. */
+const addMode = ref(true)
+
+// --- Hand-moved cities (plan mode) ------------------------------------------
+const moved = ref(new Map<string, Point>())
+
+function moveCity(id: string, position: Point) {
+  moved.value.set(id, position)
+}
+
+function resetLayout() {
+  moved.value = new Map()
+}
 
 // --- Route ------------------------------------------------------------------
 const stops = ref<string[]>([startCityId])
 
 function addStop(id: string) {
+  if (!addMode.value) return
   if (stops.value.at(-1) === id) return // already here
   stops.value.push(id)
 }
@@ -54,11 +71,24 @@ const routeLegKeys = computed(() => {
         :start-id="startCityId"
         :stops="stops"
         :route-leg-keys="routeLegKeys"
+        :plan-mode="!addMode"
+        :moved="moved"
         @select="addStop"
+        @move="moveCity"
       />
     </section>
 
     <aside class="route">
+      <div class="mode">
+        <button type="button" :aria-pressed="addMode" @click="addMode = !addMode">
+          Add to route: <strong>{{ addMode ? 'On' : 'Off' }}</strong>
+        </button>
+        <p class="hint">
+          {{ addMode ? 'Click cities to add them to the route.' : 'Plan mode: drag cities around. Dashed lines are no longer to scale.' }}
+        </p>
+        <button type="button" :disabled="moved.size === 0" @click="resetLayout">Reset layout</button>
+      </div>
+
       <h2>Route</h2>
       <ol>
         <li>
@@ -74,7 +104,7 @@ const routeLegKeys = computed(() => {
       <p class="total">
         Total: <strong>{{ formatDuration(totalMinutes) }}</strong>
       </p>
-      <button type="button" :disabled="routeLegs.length === 0" @click="reset">Reset</button>
+      <button type="button" :disabled="routeLegs.length === 0" @click="reset">Reset route</button>
     </aside>
   </main>
 </template>
@@ -125,6 +155,14 @@ const routeLegKeys = computed(() => {
 .time,
 .hint {
   color: #64748b;
+}
+.mode {
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid #e2e8f0;
+}
+.mode .hint {
+  font-size: 13px;
 }
 .total {
   padding-top: 8px;

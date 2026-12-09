@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import type { KonvaEventObject } from 'konva/lib/Node'
 import type { City, Leg, Point } from '../types'
 import { layoutByTravelTime } from '../lib/layout'
 import { formatDuration } from '../lib/format'
@@ -14,9 +15,19 @@ const props = defineProps<{
   stops: string[]
   /** legKey()s of the drawn legs the route follows. */
   routeLegKeys: Set<string>
+  /** Plan mode: cities can be dragged. */
+  planMode: boolean
+  /** Cities moved by hand, in layout (minute) space. Overrides the computed layout. */
+  moved: Map<string, Point>
 }>()
 
-const emit = defineEmits<{ select: [cityId: string] }>()
+const emit = defineEmits<{
+  select: [cityId: string]
+  move: [cityId: string, position: Point]
+}>()
+
+/** A line drawn more than this far off its real time is shown dashed. */
+const OFF_SCALE = 0.02
 
 const PADDING = 90
 const LABEL_W = 84
@@ -65,12 +76,14 @@ const view = computed(() => {
   const offsetX = (width - (maxX - minX) * pxPerMinute) / 2 - minX * pxPerMinute
   const offsetY = (height - (maxY - minY) * pxPerMinute) / 2 - minY * pxPerMinute
   const toScreen = (p: Point): Point => ({ x: p.x * pxPerMinute + offsetX, y: p.y * pxPerMinute + offsetY })
-  return { pxPerMinute, toScreen }
+  const fromScreen = (p: Point): Point => ({ x: (p.x - offsetX) / pxPerMinute, y: (p.y - offsetY) / pxPerMinute })
+  return { pxPerMinute, toScreen, fromScreen }
 })
 
+// The view is fitted to the computed layout only, so dragging doesn't rescale it.
 const screen = computed(() => {
   const m = new Map<string, Point>()
-  for (const [id, p] of layout.value.positions) m.set(id, view.value.toScreen(p))
+  for (const [id, p] of layout.value.positions) m.set(id, view.value.toScreen(props.moved.get(id) ?? p))
   return m
 })
 
@@ -92,6 +105,7 @@ const edges = computed(() =>
     let angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
     if (angle > 90) angle -= 180
     if (angle < -90) angle += 180 // keep labels upright
+    const drawnMinutes = Math.hypot(b.x - a.x, b.y - a.y) / view.value.pxPerMinute
     return {
       key: `${fit.leg.from}-${fit.leg.to}`,
       index: i,
@@ -99,7 +113,7 @@ const edges = computed(() =>
       mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
       angle,
       label: formatDuration(fit.leg.minutes),
-      error: fit.error,
+      offScale: Math.abs(drawnMinutes / fit.leg.minutes - 1) > OFF_SCALE,
       onRoute: props.routeLegKeys.has(legKey(fit.leg.from, fit.leg.to)),
     }
   }),
@@ -141,15 +155,22 @@ const nodes = computed(() =>
       p,
       isStart,
       inRoute: props.stops.includes(city.id),
-      label: { x, y, width: textW, align, text: isStart ? `${city.name} (start)` : city.name },
+      // Relative to the city's group, which sits at p.
+      label: { x: x - p.x, y: y - p.y, width: textW, align, text: isStart ? `${city.name} (start)` : city.name },
     }
   }),
 )
 
-// Pointer cursor over clickable cities.
-function setCursor(e: { target: { getStage(): { container(): HTMLElement } | null } }, cursor: string) {
+// Pointer cursor over clickable cities, grab cursor in plan mode.
+function setCursor(e: KonvaEventObject<MouseEvent>, cursor: 'hover' | 'default' | 'grabbing') {
   const stage = e.target.getStage()
-  if (stage) stage.container().style.cursor = cursor
+  if (!stage) return
+  stage.container().style.cursor =
+    cursor === 'hover' ? (props.planMode ? 'grab' : 'pointer') : cursor
+}
+
+function onDrag(cityId: string, e: KonvaEventObject<DragEvent>) {
+  emit('move', cityId, view.value.fromScreen({ x: e.target.x(), y: e.target.y() }))
 }
 
 // Scale bar: 1h, or 2h/30min if that fits better.
@@ -172,6 +193,7 @@ const scaleBar = computed(() => {
             points: e.points,
             stroke: e.onRoute ? colors.route : hovered === e.index ? colors.lineHover : colors.line,
             strokeWidth: e.onRoute ? 6 : hovered === e.index ? 4 : 3,
+            dash: e.offScale ? [10, 8] : undefined,
             lineCap: 'round',
             hitStrokeWidth: 20,
           }"
@@ -218,20 +240,19 @@ const scaleBar = computed(() => {
         <v-group
           v-for="n in nodes"
           :key="n.city.id"
+          :config="{ x: n.p.x, y: n.p.y, draggable: planMode }"
           @click="emit('select', n.city.id)"
           @tap="emit('select', n.city.id)"
-          @mouseenter="setCursor($event, 'pointer')"
+          @mouseenter="setCursor($event, 'hover')"
           @mouseleave="setCursor($event, 'default')"
+          @dragstart="setCursor($event, 'grabbing')"
+          @dragmove="onDrag(n.city.id, $event)"
+          @dragend="setCursor($event, 'hover')"
         >
           <!-- Start marker -->
-          <v-circle
-            v-if="n.isStart"
-            :config="{ x: n.p.x, y: n.p.y, radius: 16, stroke: colors.start, strokeWidth: 3 }"
-          />
+          <v-circle v-if="n.isStart" :config="{ radius: 16, stroke: colors.start, strokeWidth: 3 }" />
           <v-circle
             :config="{
-              x: n.p.x,
-              y: n.p.y,
               radius: 9,
               fill: n.isStart ? colors.start : n.inRoute ? colors.route : colors.dot,
               stroke: colors.dotRing,
