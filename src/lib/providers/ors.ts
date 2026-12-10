@@ -8,7 +8,7 @@ const GEOCODING = 'https://api.heigit.org/pelias/v1'
 
 interface GeocodeFeature {
   geometry: { coordinates: [number, number] }
-  properties: { gid: string; name: string; label: string }
+  properties: { gid: string; name: string; label: string; country_a?: string }
 }
 
 /**
@@ -37,6 +37,7 @@ export function createOrsProvider(apiKey: string): TravelTimeProvider {
         id: f.properties.gid,
         name: f.properties.name,
         label: f.properties.label,
+        ...(f.properties.country_a ? { country: f.properties.country_a } : {}),
         lon: f.geometry.coordinates[0],
         lat: f.geometry.coordinates[1],
       }))

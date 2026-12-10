@@ -60,6 +60,21 @@ rebuilt in **Nuxt**.
   also removes it from the route. Right-click never selects or adds.
 - A city within ~0.05° of an existing one counts as the same place (no duplicates).
 
+## Easter eggs
+
+- Only for cities picked in the search. `src/lib/easterEggs.ts` decides what happens and whether
+  the city is still added; `EasterEggDialog.vue` shows it in a modal (Close, Esc or backdrop
+  closes it).
+- The geocoder's names follow the browser language ("Moskva, Ryssland", "Nordkorea"): match on
+  country code or position, never the name.
+- **A city in Russia** (geocoder `country_a === 'RUS'`, so Kaliningrad too) isn't added: it plays
+  Karl Gerhard's "Hurra, hurra vad det är roligt i Moskva" from 0:36 (youtube-nocookie,
+  autoplay). Closing removes the player, so the sound stops. Focus starts on Close: in the player,
+  Esc would go to YouTube.
+- **Pyongyang** (within 0.1° of the geocoder's point) is added, and a modal asks "What was the
+  last word of Kim Jong-il?" with only a `?` button; clicking it shows the answer and a Close
+  button. Also when Pyongyang is already in the list.
+
 ## Sharing
 
 - **A stopgap for the prototype.** Don't spend effort on the link's format or length; a real

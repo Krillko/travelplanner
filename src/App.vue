@@ -3,6 +3,8 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import TravelGraph from './components/TravelGraph.vue'
 import RouteList, { type RouteRow } from './components/RouteList.vue'
 import CitySearch from './components/CitySearch.vue'
+import EasterEggDialog from './components/EasterEggDialog.vue'
+import { easterEggFor, type EasterEgg } from './lib/easterEggs'
 import { cities as demoCities, defaultCityId, legs as demoLegs } from './data/trip'
 import { buildNetwork, legKey } from './lib/network'
 import { createOrsProvider } from './lib/providers/ors'
@@ -63,8 +65,14 @@ const SAME_PLACE_DEG = 0.05
 const isSamePlace = (a: City, b: City) =>
   Math.abs(a.lat - b.lat) < SAME_PLACE_DEG && Math.abs(a.lon - b.lon) < SAME_PLACE_DEG
 
+/** An easter egg set off by picking a city in the search. */
+const egg = ref<EasterEgg | null>(null)
+
 function addCity(city: City) {
   selectedId.value = null // no selection while adding cities
+  const found = easterEggFor(city)
+  egg.value = found?.egg ?? null
+  if (found && !found.add) return
   if (cities.value.some((c) => c.id === city.id || isSamePlace(c, city))) return // already there
   cities.value.push(city)
   void fetchMissingTimes()
@@ -396,6 +404,8 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
         <a href="https://github.com/Krillko/travelplanner" target="_blank" rel="noopener">Source</a> (MIT).
       </p>
     </aside>
+
+    <EasterEggDialog :egg="egg" @close="egg = null" />
 
     <dialog ref="shareDialog" class="share-dialog" @cancel.prevent="answerShared(false)">
       <template v-if="incoming">

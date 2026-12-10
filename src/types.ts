@@ -3,6 +3,8 @@ export interface City {
   name: string
   /** Longer name for search results, e.g. "Lund, Skåne, Sweden". */
   label?: string
+  /** ISO 3166-1 alpha-3 country code from the geocoder, e.g. "SWE". Only on search results. */
+  country?: string
   /** Real-world position: where the Map view puts the city, and how the time layout is oriented. */
   lat: number
   lon: number
