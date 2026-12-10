@@ -261,6 +261,18 @@ const routeSegments = computed(() =>
         @dropped="mergeRepeats"
         @reset="reset"
       />
+
+      <p class="credits">
+        <template v-if="provider">
+          Travel times and search ©
+          <a href="https://openrouteservice.org/" target="_blank" rel="noopener">openrouteservice.org</a> by HeiGIT,
+          map data ©
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>
+          contributors.
+        </template>
+        Borders: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>.
+        <a href="https://github.com/Krillko/travelplanner" target="_blank" rel="noopener">Source</a> (MIT).
+      </p>
     </aside>
   </main>
 </template>
@@ -290,9 +302,20 @@ const routeSegments = computed(() =>
   min-height: 0;
 }
 .route {
+  display: flex;
+  flex-direction: column;
   padding: 16px 24px;
   border-left: 1px solid #e2e8f0;
   overflow-y: auto;
+}
+.credits {
+  margin: auto 0 0; /* pushed to the bottom of the panel */
+  padding-top: 16px;
+  font-size: 11px;
+  color: #64748b;
+}
+.credits a {
+  color: inherit;
 }
 .hint {
   color: #64748b;

@@ -1,7 +1,8 @@
 {
   "name": "travelplanner",
   "version": "1.0.0",
-  "description": "",
+  "description": "Road trip planner prototype: driving times between cities as a graph",
+  "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",

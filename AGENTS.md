@@ -129,8 +129,14 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
 
 ## Repository and preview
 
-- Public repo: **github.com/Krillko/travelplanner**. Preview: **https://krillko.github.io/travelplanner/**,
-  deployed by `.github/workflows/pages.yml` on every push to `main` (so a push is a deploy).
+- Public repo: **github.com/Krillko/travelplanner**, open source under **MIT** (`LICENSE`).
+  GitHub has no "unlisted" repos, so it's findable. `"private": true` in `package.json` only
+  blocks publishing to npm; keep it (this is an app, not a package).
+- Preview: **https://krillko.github.io/travelplanner/**, deployed by `.github/workflows/pages.yml`
+  on every push to `main` (so a push is a deploy).
+- **Credits are required** by the openrouteservice terms: the side panel shows a credit line
+  (openrouteservice by HeiGIT, OpenStreetMap contributors, Natural Earth), as does `README.md`.
+  Keep them when changing the UI.
 - The preview has `noindex, nofollow`: it's a demo for a few people, not a public site.
 - The ORS key comes from the repo secret `VITE_ORS_API_KEY` and is **built into the public page**,
   so anyone can read it there. Accepted for now; to be solved (e.g. a Nuxt server route).
