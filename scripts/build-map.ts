@@ -229,10 +229,56 @@ for (const c of countries) {
   }
 }
 
+// --- Antimeridian -------------------------------------------------------------------------------
+/**
+ * Longitudes run −180…180, so a ring crossing the antimeridian (Russia's Chukotka and Wrangel
+ * Island, Fiji, Antarctica) jumps from +180 to −180. Drawn flat, that jump is a line right round
+ * the world, and the fill a band between such lines. Cut such a ring into one ring per side,
+ * closed along ±180. A ring that crosses once goes round a pole: close it via the pole.
+ */
+function splitAtAntimeridian(ring: Pt[]): Pt[][] {
+  const n = ring.length
+  const at = (i: number) => ring[i % n]!
+  const crossings = ring.map((_, i) => i).filter((i) => Math.abs(at(i + 1)[0] - at(i)[0]) > 180)
+  if (crossings.length === 0) return [ring]
+
+  const side = (p: Pt) => (p[0] > 0 ? 180 : -180)
+  /** Latitude where the edge i → i+1 meets the antimeridian. */
+  const crossLat = (i: number) => {
+    const [aLon, aLat] = at(i)
+    const [bLon, bLat] = at(i + 1)
+    const unwrapped = bLon + (aLon > 0 ? 360 : -360)
+    const t = unwrapped === aLon ? 0 : (side(at(i)) - aLon) / (unwrapped - aLon)
+    return aLat + t * (bLat - aLat)
+  }
+  /** From crossing `from` to crossing `to`, both ends on the antimeridian. */
+  const piece = (from: number, to: number): Pt[] => {
+    const end = to > from ? to : to + n
+    const pts: Pt[] = [[side(at(from + 1)), crossLat(from)]]
+    for (let i = from + 1; i <= end; i++) pts.push(at(i))
+    pts.push([side(at(to)), crossLat(to)])
+    return pts
+  }
+
+  if (crossings.length === 1) {
+    const c = crossings[0]!
+    const pole = crossLat(c) < 0 ? -90 : 90
+    return [[...piece(c, c), [side(at(c)), pole], [side(at(c + 1)), pole]]]
+  }
+  if (crossings.length === 2) {
+    const [c0, c1] = crossings as [number, number]
+    return [piece(c0, c1), piece(c1, c0)]
+  }
+  throw new Error(`A ring crosses the antimeridian ${crossings.length} times; only 1 or 2 are handled.`)
+}
+
 // --- Output -------------------------------------------------------------------------------------
 const outCountries = countries
   .map((c) => {
-    const rings = c.rings.map((ring) => cleanRing(ringPoints(ring, simplifiedArc))).filter((r) => r.length >= 3)
+    const rings = c.rings
+      .flatMap((ring) => splitAtAntimeridian(cleanRing(ringPoints(ring, simplifiedArc))))
+      .map(cleanRing) // rounds the new points on ±180
+      .filter((r) => r.length >= 3)
     const all = rings.flat()
 
     const bbox = [
