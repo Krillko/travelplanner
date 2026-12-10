@@ -163,6 +163,23 @@ function centerView() {
   camera.value = { ...fit.value }
 }
 
+/** Free view: is the arrangement still exactly the Travel time layout? */
+const isTimeLayout = computed(() => {
+  const time = timeLayout.value.positions
+  return props.cities.every((c) => {
+    const a = props.free.get(c.id)
+    const b = time.get(c.id)
+    return a && b && Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6
+  })
+})
+
+/** Free view's Reset: start the arrangement over from the Travel time layout, and fit it in view. */
+async function resetFree() {
+  emit('freeze', new Map([...timeLayout.value.positions].map(([id, p]) => [id, { ...p }])))
+  await nextTick() // let the new positions arrive before fitting them
+  centerView()
+}
+
 /** Set when a drag switches to the Free view, so the view doesn't jump under the pointer. */
 let keepCamera = false
 // Recenter when what's shown changes: another view, a city added or removed, new travel times
@@ -754,9 +771,18 @@ onBeforeUnmount(() => {
 
     <p v-if="cities.length === 0" class="empty">Search for a city to add it, or use Test populate.</p>
 
-    <button type="button" class="center" :disabled="isCentered" title="Fit all cities in view" @click="centerView">
-      Center
-    </button>
+    <div class="corner">
+      <button type="button" :disabled="isCentered" title="Fit all cities in view" @click="centerView">Center</button>
+      <button
+        v-if="props.view === 'free' && cities.length > 0"
+        type="button"
+        :disabled="isTimeLayout"
+        title="Rearrange the cities as in the Travel time view"
+        @click="resetFree"
+      >
+        Reset
+      </button>
+    </div>
 
     <div
       v-if="menu"
@@ -800,10 +826,12 @@ onBeforeUnmount(() => {
   color: #475569;
   pointer-events: none;
 }
-.center {
+.corner {
   position: absolute;
   left: 16px;
   bottom: 16px;
+  display: flex;
+  gap: 8px;
 }
 .menu {
   position: absolute;

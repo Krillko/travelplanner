@@ -90,7 +90,9 @@ Selector at the top left of the canvas; the chosen view is kept in localStorage.
 - **Free**: no map; the user's own arrangement, kept in localStorage. **Dragging a city in Map or
   Travel time switches to Free**, starting from what was on screen (replacing an earlier Free
   arrangement). Picking Free the first time also starts from the current view. A city added later
-  starts at its Map position. Picking Map or Travel time is the reset; Free stays saved meanwhile.
+  starts at its Map position. Picking Map or Travel time leaves Free saved meanwhile. **Reset**
+  (next to Center, Free view only) rearranges the cities as in the Travel time view and recenters;
+  greyed out when they already are.
 - **Border crossings** (Travel time and Free only; the Map shows the borders): a short line across
   each drawn line, with tiny ISO country codes on each side (`SE │ NO`). Time labels move aside so
   they never cover one. Positions come from the **straight line between the two cities** (not the
