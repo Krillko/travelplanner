@@ -15,6 +15,8 @@ const props = defineProps<{
   project: (lon: number, lat: number) => Point
   /** Layout space → screen: a uniform scale plus a shift (no rotation). */
   toScreen: (p: Point) => Point
+  /** For fading in and out with the Map view. */
+  opacity: number
 }>()
 
 const colors = {
@@ -83,7 +85,7 @@ const shapes = computed(() => {
 </script>
 
 <template>
-  <v-layer :config="{ listening: false }">
+  <v-layer :config="{ listening: false, opacity }">
     <v-rect :config="{ width, height, fill: colors.water }" />
     <v-line
       v-for="(points, i) in shapes.land"

@@ -82,7 +82,8 @@ rebuilt in **Nuxt**.
 Selector at the top left of the canvas; the chosen view is kept in localStorage.
 
 - **Map** (default): every city at its real place (`geoProjection`: equirectangular, north up,
-  centred on the cities' mean position) on a super-simplified map: land, water and national borders only,
+  centred on the cities' mean position, taken when the Map view is entered and kept while it's
+  shown, so adding or removing a city only zooms) on a super-simplified map: land, water and national borders only,
   straight lines, ~100 points per country (Natural Earth 1:50m via `world-atlas`, simplified by
   `scripts/build-map.ts` so shared borders stay identical for both countries). The map is never
   bent. Lines show driving time in their labels but are not to scale.
@@ -109,6 +110,18 @@ Selector at the top left of the canvas; the chosen view is kept in localStorage.
 - **Center** (bottom left of the canvas) fits every city in view. Greyed out when it already fits.
 - Switching view, adding or removing a city, new travel times (Travel time view) or resizing the
   window recenters. Dragging a city never does. Zoom and pan are not saved.
+
+## Animation
+
+- Changes on the canvas animate (~0.35 s, ease in-out): cities glide to new positions (view
+  switch, Free Reset, new travel times), the camera glides to a new fit (view switch, adding or
+  removing a city, Center), the background map fades in and out (0.3 s).
+- Instant: dragging a city (it follows the pointer), the user's own zoom and pan (they also stop a
+  camera animation), resizing the window, the first fit on load.
+- A new city appears at its place; it doesn't fly in. All of it is off when the OS asks for
+  reduced motion.
+- `shown` in `TravelGraph.vue` holds the animated positions and must always have exactly the
+  current cities: the render that follows a change reads it before the next animation frame.
 
 ## Modes
 

@@ -85,15 +85,26 @@ onMounted(() => {
 onBeforeUnmount(() => observer?.disconnect())
 
 // --- Positions per view (layout space, roughly minutes) ------------------------
-/** Where the Map view is centred: the cities' mean position (central Europe with no cities). */
-const origin = computed(() => {
+/** The cities' mean position (central Europe with no cities). */
+function meanPosition() {
   const n = props.cities.length
   if (n === 0) return { lon: 15, lat: 54 }
   return {
     lon: props.cities.reduce((s, c) => s + c.lon, 0) / n,
     lat: props.cities.reduce((s, c) => s + c.lat, 0) / n,
   }
-})
+}
+/**
+ * Where the Map view is centred. Set when the Map view is entered, not when cities change while
+ * it's shown: then the map stays put and only the camera zooms to fit.
+ */
+const origin = ref(meanPosition())
+watch(
+  () => props.view,
+  (view) => {
+    if (view === 'map') origin.value = meanPosition()
+  },
+)
 
 /** Map view: every city at its real place. */
 const project = computed(() => geoProjection(origin.value))
@@ -109,7 +120,108 @@ const positions = computed(() => {
   return new Map(props.cities.map((c) => [c.id, props.free.get(c.id) ?? mapPositions.value.get(c.id)!]))
 })
 
-const copyPositions = () => new Map([...positions.value].map(([id, p]) => [id, { ...p }]))
+// --- Animation: cities glide to new positions, the camera to a new fit, the map fades ----------
+const MOVE_MS = 350
+const FADE_MS = 300
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
+
+const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+const reducedMotion = ref(reducedMotionQuery.matches)
+const onReducedMotionChange = (e: MediaQueryListEvent) => (reducedMotion.value = e.matches)
+reducedMotionQuery.addEventListener('change', onReducedMotionChange)
+
+interface Tween<T> {
+  from: T
+  to: T
+  start: number
+  ms: number
+}
+let positionTween: Tween<Map<string, Point>> | null = null
+let cameraTween: Tween<Camera> | null = null
+let mapTween: Tween<number> | null = null
+let animationFrame = 0
+
+/** Progress 0..1 of a tween, eased. */
+const progress = (t: Tween<unknown>, now: number) => easeInOut(Math.min(1, Math.max(0, (now - t.start) / t.ms)))
+
+/** Positions part-way (0..1) from `from` to `to`. Has exactly the cities of `to`: a new one appears at its place. */
+function between(from: Map<string, Point>, to: Map<string, Point>, t: number): Map<string, Point> {
+  return new Map(
+    [...to].map(([id, b]) => {
+      const a = from.get(id) ?? b
+      return [id, { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }]
+    }),
+  )
+}
+
+function animate(now: number) {
+  if (positionTween) {
+    const t = progress(positionTween, now)
+    shown.value = between(positionTween.from, positionTween.to, t)
+    if (t >= 1) positionTween = null
+  }
+  if (cameraTween) {
+    const t = progress(cameraTween, now)
+    camera.value = lerpCamera(cameraTween.from, cameraTween.to, t)
+    if (t >= 1) cameraTween = null
+  }
+  if (mapTween) {
+    const t = progress(mapTween, now)
+    mapOpacity.value = mapTween.from + (mapTween.to - mapTween.from) * t
+    if (t >= 1) mapTween = null
+  }
+  animationFrame = positionTween || cameraTween || mapTween ? requestAnimationFrame(animate) : 0
+}
+function startAnimation() {
+  if (!animationFrame) animationFrame = requestAnimationFrame(animate)
+}
+
+/** Set while a city is dragged: it follows the pointer, nothing glides. */
+let dragging = false
+
+/** Positions on screen: `positions`, animated. */
+const shown = ref(positions.value)
+const samePositions = (a: Map<string, Point>, b: Map<string, Point>) =>
+  a.size === b.size && [...b].every(([id, p]) => {
+    const q = a.get(id)
+    return q !== undefined && Math.abs(q.x - p.x) < 1e-6 && Math.abs(q.y - p.y) < 1e-6
+  })
+watch(positions, (to) => {
+  if (dragging || reducedMotion.value || samePositions(shown.value, to)) {
+    positionTween = null
+    shown.value = to
+    return
+  }
+  positionTween = { from: shown.value, to, start: performance.now(), ms: MOVE_MS }
+  // The first frame now, not at the next animation frame: the render that follows must already
+  // know where added cities are.
+  shown.value = between(shown.value, to, 0)
+  startAnimation()
+})
+
+/** The background map's opacity: fades in and out with the Map view. */
+const mapOpacity = ref(props.view === 'map' ? 1 : 0)
+watch(
+  () => props.view === 'map',
+  (on) => {
+    const to = on ? 1 : 0
+    if (reducedMotion.value) {
+      mapTween = null
+      mapOpacity.value = to
+      return
+    }
+    mapTween = { from: mapOpacity.value, to, start: performance.now(), ms: FADE_MS }
+    startAnimation()
+  },
+)
+
+onBeforeUnmount(() => {
+  cancelAnimationFrame(animationFrame)
+  reducedMotionQuery.removeEventListener('change', onReducedMotionChange)
+})
+
+/** What's on screen now, e.g. to start the Free view from. */
+const copyPositions = () => new Map([...shown.value].map(([id, p]) => [id, { ...p }]))
 
 function selectView(view: View) {
   // The first visit to Free starts from what's on screen now.
@@ -159,8 +271,31 @@ const isCentered = computed(() => {
   return Math.abs(c.k / f.k - 1) < 1e-3 && Math.abs(c.tx - f.tx) < 0.5 && Math.abs(c.ty - f.ty) < 0.5
 })
 
-function centerView() {
-  camera.value = { ...fit.value }
+/** Fit every city in view; animated unless `snap`. */
+function centerView(snap = false) {
+  const to = { ...fit.value }
+  if (snap || reducedMotion.value) {
+    cameraTween = null
+    camera.value = to
+    return
+  }
+  cameraTween = { from: { ...camera.value }, to, start: performance.now(), ms: MOVE_MS }
+  startAnimation()
+}
+
+/**
+ * Between two cameras: zoom geometrically and move the point at the screen centre in a straight
+ * line, so a zoom out and back in looks even.
+ */
+function lerpCamera(a: Camera, b: Camera, t: number): Camera {
+  const cx = size.value.width / 2
+  const cy = size.value.height / 2
+  const k = a.k * (b.k / a.k) ** t
+  const ax = (cx - a.tx) / a.k
+  const ay = (cy - a.ty) / a.k
+  const x = ax + ((cx - b.tx) / b.k - ax) * t
+  const y = ay + ((cy - b.ty) / b.k - ay) * t
+  return { k, tx: cx - x * k, ty: cy - y * k }
 }
 
 /** Free view: is the arrangement still exactly the Travel time layout? */
@@ -183,23 +318,27 @@ async function resetFree() {
 /** Set when a drag switches to the Free view, so the view doesn't jump under the pointer. */
 let keepCamera = false
 // Recenter when what's shown changes: another view, a city added or removed, new travel times
-// (Travel time view) or a resized window. Dragging a city never recenters.
+// (Travel time view) or a resized window. Dragging a city never recenters. Animated, except on
+// the first fit and when the window is resized.
+let firstFit = true
+watch(size, () => centerView(true))
 watch(
   [
-    size,
     () => props.view,
     () => props.cities.map((c) => c.id).join(','),
     () => (props.view === 'time' ? timeLayout.value : null),
   ],
   () => {
     if (keepCamera) keepCamera = false
-    else centerView()
+    else centerView(firstFit)
+    firstFit = false
   },
   { immediate: true },
 )
 
 /** Zoom by `factor`, keeping the point under `at` (screen) where it is. */
 function zoomAt(at: Point, factor: number) {
+  cameraTween = null
   const c = camera.value
   const base = fit.value.k
   const k = Math.min(base * MAX_ZOOM, Math.max(base * MIN_ZOOM, c.k * factor))
@@ -226,6 +365,7 @@ function onStageMouseDown(e: KonvaEventObject<MouseEvent>) {
   panned = false
   if (!(e.evt instanceof MouseEvent) || e.evt.button !== 0) return
   if (e.target.findAncestor('.city', true)) return
+  cameraTween = null
   panStart = { x: e.evt.clientX, y: e.evt.clientY, camera: { ...camera.value } }
   window.addEventListener('pointermove', onPanMove)
   window.addEventListener('pointerup', onPanEnd)
@@ -241,6 +381,7 @@ function onPanMove(e: PointerEvent) {
     closeMenu()
     if (container.value) container.value.style.cursor = 'grabbing'
   }
+  cameraTween = null
   camera.value = { ...panStart.camera, tx: panStart.camera.tx + dx, ty: panStart.camera.ty + dy }
 }
 
@@ -252,7 +393,7 @@ function onPanEnd() {
 }
 onBeforeUnmount(onPanEnd)
 
-const screen = computed(() => new Map([...positions.value].map(([id, p]) => [id, view.value.toScreen(p)])))
+const screen = computed(() => new Map([...shown.value].map(([id, p]) => [id, view.value.toScreen(p)])))
 
 const center = computed(() => {
   const pts = [...screen.value.values()]
@@ -433,6 +574,8 @@ function setCursor(e: KonvaEventObject<MouseEvent>, cursor: 'hover' | 'default' 
 }
 
 function onDragStart(e: KonvaEventObject<DragEvent>) {
+  dragging = true
+  positionTween = null
   setCursor(e, 'grabbing')
   closeMenu()
   // Moving a city breaks the Map and Travel time layouts: continue in Free from what's on screen.
@@ -445,6 +588,10 @@ function onDragStart(e: KonvaEventObject<DragEvent>) {
 function onDrag(cityId: string, e: KonvaEventObject<DragEvent>) {
   emit('move', cityId, view.value.fromScreen({ x: e.target.x(), y: e.target.y() }))
 }
+function onDragEnd(e: KonvaEventObject<DragEvent>) {
+  dragging = false
+  setCursor(e, 'hover')
+}
 
 // Arrowheads along the route, showing the travel direction (not just colour).
 // They move slowly forwards, fading in/out at the ends and around the time label.
@@ -455,11 +602,6 @@ const ARROW_SPEED = 14 // px per second
 
 /** Current offset of the moving arrows, 0..ARROW_SPACING. */
 const arrowPhase = ref(0)
-
-const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
-const reducedMotion = ref(reducedMotionQuery.matches)
-const onReducedMotionChange = (e: MediaQueryListEvent) => (reducedMotion.value = e.matches)
-reducedMotionQuery.addEventListener('change', onReducedMotionChange)
 
 let frame = 0
 let lastTime = 0
@@ -482,10 +624,7 @@ watch(
   },
   { immediate: true },
 )
-onBeforeUnmount(() => {
-  stopArrows()
-  reducedMotionQuery.removeEventListener('change', onReducedMotionChange)
-})
+onBeforeUnmount(stopArrows)
 
 /** Where each line's time label sits, so the arrows can keep clear of it. */
 const labelPlacement = computed(() => new Map(edges.value.map((e) => [e.key, e])))
@@ -591,7 +730,8 @@ onBeforeUnmount(() => {
       @wheel="onWheel"
     >
       <MapBackground
-        v-if="props.view === 'map'"
+        v-if="mapOpacity > 0"
+        :opacity="mapOpacity"
         :width="size.width"
         :height="size.height"
         :project="project"
@@ -707,7 +847,7 @@ onBeforeUnmount(() => {
           @mouseleave="setCursor($event, 'default')"
           @dragstart="onDragStart"
           @dragmove="onDrag(n.city.id, $event)"
-          @dragend="setCursor($event, 'hover')"
+          @dragend="onDragEnd"
         >
           <!-- Selection marker: a large ring (size, not just colour) -->
           <v-circle v-if="n.isSelected" :config="{ radius: 24, stroke: colors.selected, strokeWidth: 4 }" />
@@ -772,7 +912,7 @@ onBeforeUnmount(() => {
     <p v-if="cities.length === 0" class="empty">Search for a city to add it, or use Test populate.</p>
 
     <div class="corner">
-      <button type="button" :disabled="isCentered" title="Fit all cities in view" @click="centerView">Center</button>
+      <button type="button" :disabled="isCentered" title="Fit all cities in view" @click="centerView()">Center</button>
       <button
         v-if="props.view === 'free' && cities.length > 0"
         type="button"
