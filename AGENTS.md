@@ -60,6 +60,20 @@ rebuilt in **Nuxt**.
   also removes it from the route. Right-click never selects or adds.
 - A city within ~0.05° of an existing one counts as the same place (no duplicates).
 
+## Sharing
+
+- **"Copy link with data"** puts the cities, the Free arrangement, the view and the cached travel
+  times between those cities in the URL fragment (`#data=…`, deflated JSON, base64url;
+  `src/lib/shareLink.ts`). The fragment never reaches a server. About 1 KB for ten cities.
+- **The route is not shared** (it isn't saved anywhere yet).
+- Opening a link: if the visitor has no data of their own (or only the default Stockholm), or the
+  same cities and arrangement, it loads directly. Otherwise a dialog asks "Replace mine" or
+  "Keep mine". The shared travel times are kept either way, so opening a link costs no API calls.
+- A link pasted into an open tab works too (`hashchange`). The `#data=…` is removed from the
+  address bar once handled, so a reload doesn't load it again.
+- Link data is untrusted: it is validated, and a broken link shows an error without touching
+  the visitor's data. Bump `VERSION` in `shareLink.ts` if the format changes.
+
 ## Views: Map / Travel time / Free
 
 Selector at the top left of the canvas; the chosen view is kept in localStorage.

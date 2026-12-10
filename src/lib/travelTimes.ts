@@ -59,6 +59,27 @@ export class TravelTimeCache {
     this.save()
   }
 
+  /** Raw cache entries for the pairs among `cities` (for a shared link). */
+  entries(cities: City[]): Record<string, number> {
+    const out: Record<string, number> = {}
+    for (let i = 0; i < cities.length; i++) {
+      for (let j = i + 1; j < cities.length; j++) {
+        const key = pairKey(cities[i]!, cities[j]!)
+        const minutes = this.times.get(key)
+        if (minutes !== undefined) out[key] = minutes
+      }
+    }
+    return out
+  }
+
+  /** Add entries from a shared link. Times we already have are kept. */
+  merge(entries: Record<string, number>) {
+    for (const [key, minutes] of Object.entries(entries)) {
+      if (!this.times.has(key)) this.times.set(key, minutes)
+    }
+    this.save()
+  }
+
   /** Legs for all cached pairs among `cities`. */
   legs(cities: City[]): Leg[] {
     const out: Leg[] = []

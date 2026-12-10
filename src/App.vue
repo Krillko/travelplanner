@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import TravelGraph from './components/TravelGraph.vue'
 import RouteList, { type RouteRow } from './components/RouteList.vue'
 import CitySearch from './components/CitySearch.vue'
-import { cities as demoCities, legs as demoLegs } from './data/trip'
+import { cities as demoCities, defaultCityId, legs as demoLegs } from './data/trip'
 import { buildNetwork, legKey } from './lib/network'
 import { createOrsProvider } from './lib/providers/ors'
 import { TravelTimeCache } from './lib/travelTimes'
 import { loadCities, loadFree, loadView, saveCities, saveFree, saveView } from './lib/cityStore'
+import { clearSharedData, hasSharedData, readSharedData, shareUrl, type SharedData } from './lib/shareLink'
 import type { City, Point, View } from './types'
 
 // --- Cities and travel times ------------------------------------------------
@@ -194,6 +195,95 @@ const routeSegments = computed(() =>
     return path.slice(1).map((to, i) => ({ from: path[i]!, to }))
   }),
 )
+
+// --- Sharing: "Copy link with data" and opening such a link ----------------------
+const copyState = ref<'idle' | 'copied' | 'failed'>('idle')
+/** Shown when the clipboard can't be used, so the link can be copied by hand. */
+const manualLink = ref<string | null>(null)
+let copiedTimer = 0
+
+async function copyLink() {
+  const url = await shareUrl({
+    cities: cities.value,
+    free: Object.fromEntries(free.value),
+    view: view.value,
+    times: cache.entries(cities.value),
+  })
+  try {
+    await navigator.clipboard.writeText(url)
+    copyState.value = 'copied'
+    manualLink.value = null
+    clearTimeout(copiedTimer)
+    copiedTimer = window.setTimeout(() => (copyState.value = 'idle'), 2500)
+  } catch {
+    copyState.value = 'failed'
+    manualLink.value = url
+  }
+}
+
+/** A shared trip waiting for the user to choose: replace their own cities or keep them. */
+const incoming = ref<SharedData | null>(null)
+const shareDialog = ref<HTMLDialogElement>()
+const shareError = ref<string | null>(null)
+
+function applyShared(data: SharedData) {
+  cities.value = data.cities
+  free.value = new Map(Object.entries(data.free))
+  view.value = data.view
+  selectedId.value = null
+  reset()
+  void fetchMissingTimes()
+}
+
+/** Would opening `data` replace something of the user's? Not if it's the same, or if they only have the default city. */
+function wouldReplace(data: SharedData): boolean {
+  const ids = (list: City[]) => list.map((c) => c.id).join('|')
+  const same =
+    ids(cities.value) === ids(data.cities) && JSON.stringify(Object.fromEntries(free.value)) === JSON.stringify(data.free)
+  const onlyDefault =
+    free.value.size === 0 && cities.value.every((c) => c.id === defaultCityId)
+  return !same && !onlyDefault
+}
+
+function answerShared(replace: boolean) {
+  if (replace && incoming.value) applyShared(incoming.value)
+  incoming.value = null
+  shareDialog.value?.close()
+  clearSharedData()
+}
+
+/** Names for the dialog: the first few, then "and N more". */
+const listNames = (list: City[], max = 5) =>
+  list.length <= max
+    ? list.map((c) => c.name).join(', ')
+    : `${list.slice(0, max).map((c) => c.name).join(', ')} and ${list.length - max} more`
+
+/** Open shared data in the URL, if any. On load, and when a link is pasted into an open tab (only the #… changes, so no reload). */
+async function openSharedLink() {
+  if (!hasSharedData()) return
+  shareError.value = null
+  try {
+    const data = await readSharedData()
+    if (!data) return
+    cache.merge(data.times) // facts about places: always worth keeping
+    cacheVersion.value++
+    if (wouldReplace(data)) {
+      incoming.value = data
+      await nextTick()
+      shareDialog.value?.showModal()
+      return // cleared once the user has answered
+    }
+    applyShared(data)
+  } catch {
+    shareError.value = 'The shared link’s data couldn’t be read.'
+  }
+  clearSharedData()
+}
+onMounted(() => {
+  void openSharedLink()
+  window.addEventListener('hashchange', openSharedLink)
+})
+onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
 </script>
 
 <template>
@@ -239,6 +329,21 @@ const routeSegments = computed(() =>
           <button type="button" @click="testPopulate">Test populate</button>
           <button type="button" :disabled="cities.length === 0" @click="clearCities">Clear all cities</button>
         </p>
+        <p class="buttons">
+          <button
+            type="button"
+            title="A link with your cities, layout and view (not the route)"
+            :disabled="cities.length === 0"
+            @click="copyLink"
+          >
+            {{ copyState === 'copied' ? 'Link copied' : 'Copy link with data' }}
+          </button>
+        </p>
+        <p v-if="manualLink" class="hint">
+          Couldn’t use the clipboard. Copy this link:
+          <input class="manual-link" readonly :value="manualLink" @focus="($event.target as HTMLInputElement).select()" />
+        </p>
+        <p v-if="shareError" class="error">{{ shareError }}</p>
       </div>
 
       <div class="mode">
@@ -274,6 +379,24 @@ const routeSegments = computed(() =>
         <a href="https://github.com/Krillko/travelplanner" target="_blank" rel="noopener">Source</a> (MIT).
       </p>
     </aside>
+
+    <dialog ref="shareDialog" class="share-dialog" @cancel.prevent="answerShared(false)">
+      <template v-if="incoming">
+        <h2>Open the shared trip?</h2>
+        <p>
+          The link has {{ incoming.cities.length }} {{ incoming.cities.length === 1 ? 'city' : 'cities' }}:
+          {{ listNames(incoming.cities) }}.
+        </p>
+        <p>
+          It replaces your own {{ cities.length }} {{ cities.length === 1 ? 'city' : 'cities' }}
+          ({{ listNames(cities) }}){{ free.size > 0 ? ' and your Free arrangement' : '' }}.
+        </p>
+        <p class="buttons">
+          <button type="button" @click="answerShared(true)">Replace mine</button>
+          <button type="button" @click="answerShared(false)">Keep mine</button>
+        </p>
+      </template>
+    </dialog>
   </main>
 </template>
 
@@ -335,6 +458,24 @@ const routeSegments = computed(() =>
 }
 .error {
   color: #b91c1c;
+}
+.manual-link {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  font: inherit;
+}
+.share-dialog {
+  max-width: 420px;
+  padding: 20px 24px;
+  border: 1px solid #cbd5e1;
+}
+.share-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.share-dialog::backdrop {
+  background: rgb(15 23 42 / 0.3);
 }
 .mode {
   padding-bottom: 16px;
