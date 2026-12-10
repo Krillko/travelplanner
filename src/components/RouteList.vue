@@ -16,7 +16,7 @@ const emit = defineEmits<{
   /** Any pointer interaction with the list. */
   interact: []
   remove: [index: number]
-  /** Live reorder while dragging (row indices; 0 is the fixed start). */
+  /** Live reorder while dragging (row indices). */
   move: [from: number, to: number]
   /** Drag finished. */
   dropped: []
@@ -35,7 +35,7 @@ function onDragStart(index: number, e: DragEvent) {
 }
 
 function onDragOver(index: number, e: DragEvent) {
-  if (dragIndex.value === null || index === 0) return // the start stays first
+  if (dragIndex.value === null) return
   e.preventDefault()
   if (index !== dragIndex.value) {
     emit('move', dragIndex.value, index)
@@ -56,35 +56,28 @@ function onDragEnd() {
       <li
         v-for="(row, i) in rows"
         :key="row.uid"
-        :draggable="i > 0"
-        :class="{ dragging: dragIndex === i, fixed: i === 0 }"
+        draggable="true"
+        :class="{ dragging: dragIndex === i }"
         @dragstart="onDragStart(i, $event)"
         @dragover="onDragOver(i, $event)"
         @drop.prevent
         @dragend="onDragEnd"
       >
-        <span class="handle" aria-hidden="true">{{ i > 0 ? '⠿' : '' }}</span>
+        <span class="handle" aria-hidden="true">⠿</span>
         <span class="num">{{ i + 1 }}.</span>
         <strong>{{ row.name }}</strong>
         <span class="time">{{ row.minutes === null ? 'start' : formatDuration(row.minutes) }}</span>
-        <button
-          v-if="i > 0"
-          type="button"
-          class="remove"
-          :aria-label="`Remove ${row.name}`"
-          title="Remove"
-          @click="emit('remove', i)"
-        >
+        <button type="button" class="remove" :aria-label="`Remove ${row.name}`" title="Remove" @click="emit('remove', i)">
           ×
         </button>
-        <span v-else class="remove" />
       </li>
     </ol>
-    <p v-if="rows.length <= 1" class="hint">Click a city to add the first stop.</p>
+    <p v-if="rows.length === 0" class="hint">Click a city to start the route.</p>
+    <p v-else-if="rows.length === 1" class="hint">Click a city to add the next stop.</p>
     <p class="total">
       Total: <strong>{{ formatDuration(totalMinutes) }}</strong>
     </p>
-    <button type="button" :disabled="rows.length <= 1" @click="emit('reset')">Reset route</button>
+    <button type="button" :disabled="rows.length === 0" title="Empty the route" @click="emit('reset')">Reset route</button>
   </div>
 </template>
 
@@ -105,7 +98,7 @@ li {
   gap: 6px;
   padding: 4px 0;
 }
-li:not(.fixed) {
+li {
   cursor: grab;
 }
 li.dragging {

@@ -1,6 +1,7 @@
 import type { City, Leg } from '../types'
 
-export const startCityId = 'sto'
+/** The city a first visit starts with. An ordinary city: it can be removed like any other. */
+export const defaultCityId = 'sto'
 
 export const cities: City[] = [
   { id: 'sto', name: 'Stockholm', lat: 59.3293, lon: 18.0686 },

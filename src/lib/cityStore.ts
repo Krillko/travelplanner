@@ -1,15 +1,30 @@
 import type { City, Point, View } from '../types'
+import { cities as demoCities, defaultCityId } from '../data/trip'
 
-/** Cities the user has added, kept in localStorage with no expiry. The start city isn't stored. */
-const STORAGE_KEY = 'travelplanner:cities:v1'
+/** The user's cities, kept in localStorage with no expiry. */
+const STORAGE_KEY = 'travelplanner:cities:v2'
+/** v1 held only the added cities: the start city (Stockholm) was always there and not stored. */
+const V1_KEY = 'travelplanner:cities:v1'
 
-export function loadCities(): City[] {
+function read(key: string): City[] | null {
   try {
-    const data: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]')
+    const raw = localStorage.getItem(key)
+    if (raw === null) return null
+    const data: unknown = JSON.parse(raw)
     return Array.isArray(data) ? (data as City[]) : []
   } catch {
     return []
   }
+}
+
+export function loadCities(): City[] {
+  const stored = read(STORAGE_KEY)
+  if (stored) return stored
+  // First visit: start with the default city. Coming from v1, it was implicitly there: keep it.
+  const defaultCity = demoCities.find((c) => c.id === defaultCityId)!
+  const cities = [defaultCity, ...(read(V1_KEY) ?? []).filter((c) => c.id !== defaultCityId)]
+  saveCities(cities)
+  return cities
 }
 
 export function saveCities(cities: City[]) {

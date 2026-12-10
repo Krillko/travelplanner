@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import TravelGraph from './components/TravelGraph.vue'
 import RouteList, { type RouteRow } from './components/RouteList.vue'
 import CitySearch from './components/CitySearch.vue'
-import { cities as demoCities, legs as demoLegs, startCityId } from './data/trip'
+import { cities as demoCities, legs as demoLegs } from './data/trip'
 import { buildNetwork, legKey } from './lib/network'
 import { createOrsProvider } from './lib/providers/ors'
 import { TravelTimeCache } from './lib/travelTimes'
@@ -17,11 +17,9 @@ const cache = new TravelTimeCache()
 /** Bumped when the cache changes (it isn't reactive itself). */
 const cacheVersion = ref(0)
 
-const startCity = demoCities.find((c) => c.id === startCityId)!
-/** Added cities, persisted in localStorage. The start city is always there and not stored. */
-const addedCities = ref<City[]>(loadCities())
-watch(addedCities, saveCities, { deep: true })
-const cities = computed(() => [startCity, ...addedCities.value])
+/** The user's cities, persisted in localStorage. A first visit starts with Stockholm. */
+const cities = ref<City[]>(loadCities())
+watch(cities, saveCities, { deep: true })
 
 /** API times where we have them; the hard-coded demo times fill the gaps. */
 const legs = computed(() => {
@@ -67,7 +65,7 @@ const isSamePlace = (a: City, b: City) =>
 function addCity(city: City) {
   selectedId.value = null // no selection while adding cities
   if (cities.value.some((c) => c.id === city.id || isSamePlace(c, city))) return // already there
-  addedCities.value.push(city)
+  cities.value.push(city)
   void fetchMissingTimes()
 }
 
@@ -75,23 +73,22 @@ function addCity(city: City) {
 function testPopulate() {
   selectedId.value = null
   const toAdd = demoCities.filter((d) => !cities.value.some((c) => c.id === d.id || isSamePlace(c, d)))
-  addedCities.value.push(...toAdd)
+  cities.value.push(...toAdd)
   void fetchMissingTimes()
 }
 
 /** Remove a city from the graph, and from the route wherever it's a stop. */
 function removeCity(id: string) {
-  if (id === startCityId) return
-  addedCities.value = addedCities.value.filter((c) => c.id !== id)
-  stops.value = stops.value.filter((s, i) => i === 0 || s.cityId !== id)
+  cities.value = cities.value.filter((c) => c.id !== id)
+  stops.value = stops.value.filter((s) => s.cityId !== id)
   mergeRepeats()
   free.value.delete(id)
   if (selectedId.value === id) selectedId.value = null
 }
 
-/** Back to just the start city. Fetched travel times stay cached. */
+/** Empty the list (and the route). Fetched travel times stay cached. */
 function clearCities() {
-  addedCities.value = []
+  cities.value = []
   selectedId.value = null
   free.value = new Map()
   if (view.value === 'free') view.value = 'map'
@@ -145,8 +142,8 @@ interface Stop {
 let nextUid = 0
 const makeStop = (cityId: string): Stop => ({ uid: nextUid++, cityId })
 
-/** stops[0] is always the start city. */
-const stops = ref<Stop[]>([makeStop(startCityId)])
+/** The route: empty until the first city is clicked in Add mode, which becomes the start. */
+const stops = ref<Stop[]>([])
 const stopIds = computed(() => stops.value.map((s) => s.cityId))
 
 function addStop(id: string) {
@@ -160,19 +157,17 @@ function mergeRepeats() {
 }
 
 function removeStop(index: number) {
-  if (index === 0) return
   stops.value.splice(index, 1)
   mergeRepeats()
 }
 
 function moveStop(from: number, to: number) {
-  if (from === 0 || to === 0) return
   const [stop] = stops.value.splice(from, 1)
   stops.value.splice(to, 0, stop!)
 }
 
 function reset() {
-  stops.value = [makeStop(startCityId)]
+  stops.value = []
 }
 
 const routeLegs = computed(() =>
@@ -214,7 +209,6 @@ const routeSegments = computed(() =>
         :legs="network.drawnLegs"
         :all-legs="legs"
         :selected-id="selectedId"
-        :start-id="startCityId"
         :stops="stopIds"
         :route-segments="routeSegments"
         :plan-mode="mode === 'plan'"
@@ -243,7 +237,7 @@ const routeSegments = computed(() =>
         </p>
         <p class="buttons">
           <button type="button" @click="testPopulate">Test populate</button>
-          <button type="button" :disabled="addedCities.length === 0" @click="clearCities">Clear all cities</button>
+          <button type="button" :disabled="cities.length === 0" @click="clearCities">Clear all cities</button>
         </p>
       </div>
 

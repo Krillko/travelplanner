@@ -26,7 +26,7 @@ const KM_PER_MINUTE = 1.25
 const KM_PER_DEGREE_LAT = 110.57
 
 /**
- * The Map view's projection: equirectangular, centred on `origin` (the start city), north up,
+ * The Map view's projection: equirectangular, centred on `origin` (the cities' mean position), north up,
  * y down. Units are roughly driving minutes. Cities and the background map use the same
  * projection, so every city sits at its real place.
  */
@@ -97,6 +97,7 @@ function seededRandom(seed: number) {
 }
 
 export function layoutByTravelTime(cities: City[], allLegs: Leg[], iterations = 300): TimeLayout {
+  if (cities.length === 0) return { positions: new Map(), fits: [] }
   const ids = cities.map((c) => c.id)
   const geo = project(cities)
   const legs = allLegs.filter((l) => geo.has(l.from) && geo.has(l.to))

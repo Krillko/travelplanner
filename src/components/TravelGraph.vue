@@ -16,8 +16,7 @@ const props = defineProps<{
   allLegs: Leg[]
   /** Last clicked city: its connections are shown, everything else is dimmed. */
   selectedId: string | null
-  startId: string
-  /** Cities in the route, in order (starting with startId). */
+  /** Cities in the route, in order. The first one gets the start marker; the route can be empty. */
   stops: string[]
   /** Drawn legs the route follows, in travel order and direction. */
   routeSegments: { from: string; to: string }[]
@@ -86,24 +85,27 @@ onMounted(() => {
 onBeforeUnmount(() => observer?.disconnect())
 
 // --- Positions per view (layout space, roughly minutes) ------------------------
-const startCity = computed(() => props.cities.find((c) => c.id === props.startId)!)
+/** Where the Map view is centred: the cities' mean position (central Europe with no cities). */
+const origin = computed(() => {
+  const n = props.cities.length
+  if (n === 0) return { lon: 15, lat: 54 }
+  return {
+    lon: props.cities.reduce((s, c) => s + c.lon, 0) / n,
+    lat: props.cities.reduce((s, c) => s + c.lat, 0) / n,
+  }
+})
 
-/** Map view: every city at its real place, centred on the start city. */
-const project = computed(() => geoProjection(startCity.value))
+/** Map view: every city at its real place. */
+const project = computed(() => geoProjection(origin.value))
 const mapPositions = computed(() => new Map(props.cities.map((c) => [c.id, project.value(c.lon, c.lat)])))
 
-/** Travel time view: line length = driving time. Shifted so the start city sits where it does on the map. */
+/** Travel time view: line length = driving time. Centred on the origin, like the map positions. */
 const timeLayout = computed(() => layoutByTravelTime(props.cities, props.legs))
-const timePositions = computed(() => {
-  const pos = timeLayout.value.positions
-  const o = pos.get(props.startId) ?? { x: 0, y: 0 }
-  return new Map([...pos].map(([id, p]) => [id, { x: p.x - o.x, y: p.y - o.y }]))
-})
 
 /** Positions in the current view. In Free, a city not yet placed there starts at its real place. */
 const positions = computed(() => {
   if (props.view === 'map') return mapPositions.value
-  if (props.view === 'time') return timePositions.value
+  if (props.view === 'time') return timeLayout.value.positions
   return new Map(props.cities.map((c) => [c.id, props.free.get(c.id) ?? mapPositions.value.get(c.id)!]))
 })
 
@@ -128,16 +130,18 @@ const MAX_ZOOM = 20
 const camera = ref<Camera>({ k: 1, tx: 0, ty: 0 })
 
 /** The camera that fits every city in view (with a minimum span, so a lone city shows its surroundings). */
+const EMPTY_SPAN = 1600 // with no cities: roughly Europe around the origin
 const fit = computed<Camera>(() => {
-  const pts = [...positions.value.values()]
+  const pts = positions.value.size > 0 ? [...positions.value.values()] : [{ x: 0, y: 0 }]
+  const minSpan = positions.value.size > 0 ? MIN_SPAN_MINUTES : EMPTY_SPAN
   const minX = Math.min(...pts.map((p) => p.x))
   const maxX = Math.max(...pts.map((p) => p.x))
   const minY = Math.min(...pts.map((p) => p.y))
   const maxY = Math.max(...pts.map((p) => p.y))
   const { width, height } = size.value
   const k = Math.min(
-    (width - PADDING_X * 2) / Math.max(maxX - minX, MIN_SPAN_MINUTES),
-    (height - PADDING_Y * 2) / Math.max(maxY - minY, MIN_SPAN_MINUTES),
+    (width - PADDING_X * 2) / Math.max(maxX - minX, minSpan),
+    (height - PADDING_Y * 2) / Math.max(maxY - minY, minSpan),
   )
   return { k, tx: width / 2 - (k * (minX + maxX)) / 2, ty: height / 2 - (k * (minY + maxY)) / 2 }
 })
@@ -362,7 +366,7 @@ function edgeColor(e: { key: string; onRoute: boolean; selected: boolean }) {
 const nodes = computed(() =>
   props.cities.map((city) => {
     const p = screen.value.get(city.id)!
-    const isStart = city.id === props.startId
+    const isStart = city.id === props.stops[0] // the route's first stop
     // Put the name on the side facing away from the city's lines
     // (or away from the graph's centre if that's ambiguous).
     let dx = 0
@@ -748,6 +752,8 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
+    <p v-if="cities.length === 0" class="empty">Search for a city to add it, or use Test populate.</p>
+
     <button type="button" class="center" :disabled="isCentered" title="Fit all cities in view" @click="centerView">
       Center
     </button>
@@ -763,8 +769,6 @@ onBeforeUnmount(() => {
       <button
         type="button"
         role="menuitem"
-        :disabled="menu.cityId === startId"
-        :title="menu.cityId === startId ? 'The start city can\'t be removed' : undefined"
         @click="removeFromMenu"
       >
         Remove
@@ -785,6 +789,16 @@ onBeforeUnmount(() => {
 }
 .views button[aria-pressed='true'] {
   font-weight: 700;
+}
+.empty {
+  position: absolute;
+  top: 45%;
+  left: 0;
+  right: 0;
+  margin: 0;
+  text-align: center;
+  color: #475569;
+  pointer-events: none;
 }
 .center {
   position: absolute;

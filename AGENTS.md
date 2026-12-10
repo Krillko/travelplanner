@@ -49,13 +49,15 @@ rebuilt in **Nuxt**.
 
 ## Cities
 
-- The app starts with only the start city (Stockholm). Added cities are kept in localStorage with
-  no expiry (`src/lib/cityStore.ts`); the start city is not stored.
-- "Clear all cities" goes back to just the start city (and resets route, layout and selection).
-  Cached travel times are kept, so re-adding a city costs no API calls.
+- **No fixed start city.** All cities are ordinary and can be removed. A first visit starts with
+  Stockholm in the list (`defaultCityId` in `src/data/trip.ts`). The list is kept in localStorage
+  with no expiry (`src/lib/cityStore.ts`, `cities:v2`; v1 didn't store Stockholm, so it's added
+  when moving a v1 list over).
+- "Clear all cities" empties the list (and the route, Free arrangement and selection); the canvas
+  then shows a hint. Cached travel times are kept, so re-adding a city costs no API calls.
 - "Test populate" adds the prototype cities from `src/data/trip.ts`.
-- Right-click a city on the canvas for its context menu (for now only "Remove"; disabled for the
-  start city). Removing a city also removes it from the route. Right-click never selects or adds.
+- Right-click a city on the canvas for its context menu (for now only "Remove"). Removing a city
+  also removes it from the route. Right-click never selects or adds.
 - A city within ~0.05° of an existing one counts as the same place (no duplicates).
 
 ## Views: Map / Travel time / Free
@@ -63,7 +65,7 @@ rebuilt in **Nuxt**.
 Selector at the top left of the canvas; the chosen view is kept in localStorage.
 
 - **Map** (default): every city at its real place (`geoProjection`: equirectangular, north up,
-  centred on the start city) on a super-simplified map: land, water and national borders only,
+  centred on the cities' mean position) on a super-simplified map: land, water and national borders only,
   straight lines, ~100 points per country (Natural Earth 1:50m via `world-atlas`, simplified by
   `scripts/build-map.ts` so shared borders stay identical for both countries). The map is never
   bent. Lines show driving time in their labels but are not to scale.
@@ -93,8 +95,8 @@ Selector at the top left of the canvas; the chosen view is kept in localStorage.
 
 Called **"add"** and **"plan"** (UI: Add / Plan).
 
-- **add** – clicking a city appends it to the route list (with leg time and total). Stockholm is the
-  fixed start city.
+- **add** – clicking a city appends it to the route list (with leg time and total). The route
+  starts empty: the first city clicked is the start.
 - **plan** – clicking only selects.
 - **Both modes**: clicking selects the city, and cities can be dragged (a drag is not a click, so
   it never adds a stop). Dragging switches to the Free view (see Views); moved lines are drawn
@@ -103,8 +105,9 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
 
 ## Route list
 
-- The start city is fixed first; it can't be removed or moved.
-- Stops can be removed (×) and drag-reordered (native HTML drag and drop). Times recalculate.
+- The route starts empty; the first city clicked in Add mode is its start. **Every stop can be
+  removed (×) and drag-reordered** (native HTML drag and drop), the first one too. Times
+  recalculate. "Reset route" empties it.
 - The same city twice in a row is merged (no 0 min legs). Revisits further apart are allowed.
 - Any interaction with the list clears the selected city.
 
@@ -118,7 +121,8 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
     forwards (still when the OS asks for reduced motion). Always drawn above
     everything else, and wins over the selection colour.
   - **Selected city**: orange large ring; its connections orange; everything else dimmed.
-  - **Start city**: square marker and "(start)" in the name.
+  - **Route start** (the route's first stop): square marker and "(start)" in the name. No marker
+    when the route is empty.
 - Palette so far: slate (neutral), blue `#2563eb` (route), orange `#ea580c` (selection).
 - Design is skipped for now: plain, functional styling only. (The IVEO Design System is the
   org default once design matters.)
@@ -130,8 +134,8 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
 - The preview has `noindex, nofollow`: it's a demo for a few people, not a public site.
 - The ORS key comes from the repo secret `VITE_ORS_API_KEY` and is **built into the public page**,
   so anyone can read it there. Accepted for now; to be solved (e.g. a Nuxt server route).
-- Commits use the GitHub noreply address (`git config user.email` in this repo), not a work or
-  personal address.
+- Commits use the owner's personal Gmail (`git config user.email` in this repo), never the work
+  address. Commits before 2026-12-10 use the GitHub noreply address.
 - `base: './'` in `vite.config.ts` keeps asset paths relative for the `/travelplanner/` subpath.
 
 ## Working agreements
