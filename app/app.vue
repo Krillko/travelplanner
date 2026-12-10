@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import TravelGraph from './components/TravelGraph.vue'
 import RouteList, { type RouteRow } from './components/RouteList.vue'
 import CitySearch from './components/CitySearch.vue'
@@ -14,7 +14,7 @@ import { clearSharedData, hasSharedData, readSharedData, shareUrl, type SharedDa
 import type { City, Point, View } from './types'
 
 // --- Cities and travel times ------------------------------------------------
-const orsKey = import.meta.env.VITE_ORS_API_KEY
+const orsKey = useRuntimeConfig().public.orsApiKey
 const provider = orsKey ? createOrsProvider(orsKey) : null
 const cache = new TravelTimeCache()
 /** Bumped when the cache changes (it isn't reactive itself). */
@@ -108,6 +108,11 @@ function clearCities() {
 /** add: clicking a city adds it to the route. plan: clicks only select; cities can be dragged. */
 type Mode = 'add' | 'plan'
 const mode = ref<Mode>('add')
+const modeItems = [
+  { label: 'Add', value: 'add' },
+  { label: 'Plan', value: 'plan' },
+] satisfies { label: string; value: Mode }[]
+const setMode = (value: string | number) => (mode.value = value === 'plan' ? 'plan' : 'add')
 
 // --- Selection (both modes) -------------------------------------------------
 /** Last clicked city. */
@@ -232,7 +237,8 @@ async function copyLink() {
 
 /** A shared trip waiting for the user to choose: replace their own cities or keep them. */
 const incoming = ref<SharedData | null>(null)
-const shareDialog = ref<HTMLDialogElement>()
+/** The question about `incoming` is shown. `incoming` stays until the modal has faded out. */
+const shareOpen = ref(false)
 const shareError = ref<string | null>(null)
 
 function applyShared(data: SharedData) {
@@ -272,8 +278,7 @@ const replacedText = computed(() => {
 
 function answerShared(replace: boolean) {
   if (replace && incoming.value) applyShared(incoming.value)
-  incoming.value = null
-  shareDialog.value?.close()
+  shareOpen.value = false
   clearSharedData()
 }
 
@@ -294,8 +299,7 @@ async function openSharedLink() {
     cacheVersion.value++
     if (wouldReplace(data)) {
       incoming.value = data
-      await nextTick()
-      shareDialog.value?.showModal()
+      shareOpen.value = true
       return // cleared once the user has answered
     }
     applyShared(data)
@@ -311,207 +315,153 @@ onMounted(() => {
 onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
 </script>
 
+
 <template>
-  <main class="app">
-    <header class="header">
-      <h1>Road trip planner</h1>
-      <p>{{ viewHint[view] }} Click a city to see all its connections.</p>
-    </header>
+  <UApp>
+    <div class="grid h-dvh grid-cols-[1fr_300px] grid-rows-[auto_1fr]">
+      <header class="col-span-full border-b border-default px-6 pt-4 pb-3">
+        <h1 class="text-xl font-semibold">Road trip planner</h1>
+        <p class="mt-0.5 text-sm text-muted">{{ viewHint[view] }} Click a city to see all its connections.</p>
+      </header>
 
-    <section class="canvas">
-      <TravelGraph
-        :cities="cities"
-        :legs="network.drawnLegs"
-        :all-legs="legs"
-        :selected-id="selectedId"
-        :stops="stopIds"
-        :route-segments="routeSegments"
-        :plan-mode="mode === 'plan'"
-        v-model:view="view"
-        :free="free"
-        @select="selectCity"
-        @deselect="selectedId = null"
-        @move="moveCity"
-        @freeze="freeze"
-        @remove="removeCity"
-      />
-    </section>
+      <main class="relative min-h-0 bg-muted">
+        <TravelGraph
+          :cities="cities"
+          :legs="network.drawnLegs"
+          :all-legs="legs"
+          :selected-id="selectedId"
+          :stops="stopIds"
+          :route-segments="routeSegments"
+          :plan-mode="mode === 'plan'"
+          v-model:view="view"
+          :free="free"
+          @select="selectCity"
+          @deselect="selectedId = null"
+          @move="moveCity"
+          @freeze="freeze"
+          @remove="removeCity"
+        />
+      </main>
 
-    <aside class="route">
-      <div class="cities">
-        <CitySearch :provider="provider" @pick="addCity" @focusin="selectedId = null" />
-        <p class="hint">
-          <template v-if="loadingTimes">Fetching travel times…</template>
-          <template v-else-if="provider">
-            Times: openrouteservice ({{ apiLegCount }} of {{ (cities.length * (cities.length - 1)) / 2 }} pairs)
+      <aside class="flex flex-col overflow-y-auto border-l border-default px-5 py-4">
+        <section class="flex flex-col gap-3 border-b border-default pb-4">
+          <CitySearch :provider="provider" @pick="addCity" @focusin="selectedId = null" />
+          <p class="text-sm text-muted">
+            <template v-if="loadingTimes">Fetching travel times…</template>
+            <template v-else-if="provider">
+              Times: openrouteservice ({{ apiLegCount }} of {{ (cities.length * (cities.length - 1)) / 2 }} pairs)
+            </template>
+            <template v-else>Times: hard-coded demo estimates</template>
+          </p>
+          <UAlert
+            v-if="timesError"
+            color="error"
+            variant="subtle"
+            :description="timesError"
+            :actions="[{ label: 'Retry', color: 'error', variant: 'outline', onClick: fetchMissingTimes }]"
+          />
+          <div class="flex flex-wrap gap-2">
+            <UButton label="Test populate" color="neutral" variant="outline" size="sm" @click="testPopulate" />
+            <UButton
+              label="Clear all cities"
+              color="neutral"
+              variant="outline"
+              size="sm"
+              :disabled="cities.length === 0"
+              @click="clearCities"
+            />
+          </div>
+          <div>
+            <UButton
+              :label="copyState === 'copied' ? 'Link copied' : 'Copy link with data'"
+              :icon="copyState === 'copied' ? 'i-lucide-check' : 'i-lucide-link'"
+              color="neutral"
+              variant="outline"
+              size="sm"
+              title="A link with your cities, route, layout and view"
+              :disabled="cities.length === 0"
+              @click="copyLink"
+            />
+          </div>
+          <div v-if="manualLink" class="text-sm text-muted">
+            Couldn’t use the clipboard. Copy this link:
+            <UInput
+              class="mt-1 w-full"
+              size="sm"
+              readonly
+              :model-value="manualLink"
+              @focus="($event.target as HTMLInputElement).select()"
+            />
+          </div>
+          <UAlert v-if="shareError" color="error" variant="subtle" :description="shareError" />
+        </section>
+
+        <section class="flex flex-col gap-2 border-b border-default py-4">
+          <UTabs
+            :items="modeItems"
+            :model-value="mode"
+            :content="false"
+            size="sm"
+            aria-label="Mode"
+            @update:model-value="setMode"
+          />
+          <p class="text-sm text-muted">
+            {{ mode === 'add' ? 'Click cities to add them to the route.' : 'Click cities to look around.' }}
+            Dragging a city switches to the Free view.
+          </p>
+        </section>
+
+        <RouteList
+          class="py-4"
+          :rows="routeRows"
+          :total-minutes="totalMinutes"
+          @interact="selectedId = null"
+          @remove="removeStop"
+          @move="moveStop"
+          @dropped="mergeRepeats"
+          @reset="reset"
+        />
+
+        <p class="mt-auto pt-4 text-xs text-muted [&_a]:underline">
+          <template v-if="provider">
+            Travel times and search ©
+            <a href="https://openrouteservice.org/" target="_blank" rel="noopener">openrouteservice.org</a> by HeiGIT,
+            map data ©
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>
+            contributors.
           </template>
-          <template v-else>Times: hard-coded demo estimates</template>
+          Borders: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>.
+          <a href="https://github.com/Krillko/travelplanner" target="_blank" rel="noopener">Source</a> (MIT).
         </p>
-        <p v-if="timesError" class="error">
-          {{ timesError }} <button type="button" @click="fetchMissingTimes">Retry</button>
-        </p>
-        <p class="buttons">
-          <button type="button" @click="testPopulate">Test populate</button>
-          <button type="button" :disabled="cities.length === 0" @click="clearCities">Clear all cities</button>
-        </p>
-        <p class="buttons">
-          <button
-            type="button"
-            title="A link with your cities, route, layout and view"
-            :disabled="cities.length === 0"
-            @click="copyLink"
-          >
-            {{ copyState === 'copied' ? 'Link copied' : 'Copy link with data' }}
-          </button>
-        </p>
-        <p v-if="manualLink" class="hint">
-          Couldn’t use the clipboard. Copy this link:
-          <input class="manual-link" readonly :value="manualLink" @focus="($event.target as HTMLInputElement).select()" />
-        </p>
-        <p v-if="shareError" class="error">{{ shareError }}</p>
-      </div>
-
-      <div class="mode">
-        <div class="segmented" role="group" aria-label="Mode">
-          <button type="button" :aria-pressed="mode === 'add'" @click="mode = 'add'">Add</button>
-          <button type="button" :aria-pressed="mode === 'plan'" @click="mode = 'plan'">Plan</button>
-        </div>
-        <p class="hint">
-          {{ mode === 'add' ? 'Click cities to add them to the route.' : 'Click cities to look around.' }}
-          Dragging a city switches to the Free view.
-        </p>
-      </div>
-
-      <RouteList
-        :rows="routeRows"
-        :total-minutes="totalMinutes"
-        @interact="selectedId = null"
-        @remove="removeStop"
-        @move="moveStop"
-        @dropped="mergeRepeats"
-        @reset="reset"
-      />
-
-      <p class="credits">
-        <template v-if="provider">
-          Travel times and search ©
-          <a href="https://openrouteservice.org/" target="_blank" rel="noopener">openrouteservice.org</a> by HeiGIT,
-          map data ©
-          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>
-          contributors.
-        </template>
-        Borders: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>.
-        <a href="https://github.com/Krillko/travelplanner" target="_blank" rel="noopener">Source</a> (MIT).
-      </p>
-    </aside>
+      </aside>
+    </div>
 
     <EasterEggDialog :egg="egg" @close="egg = null" />
 
-    <dialog ref="shareDialog" class="share-dialog" @cancel.prevent="answerShared(false)">
-      <template v-if="incoming">
-        <h2>Open the shared trip?</h2>
-        <p>
-          The link has {{ incoming.cities.length }} {{ incoming.cities.length === 1 ? 'city' : 'cities' }}:
-          {{ listNames(incoming.cities) }}{{
-            incoming.route.length > 0 ? `, and a route with ${incoming.route.length} stops` : ''
-          }}.
-        </p>
-        <p>It replaces {{ replacedText }}.</p>
-        <p class="buttons">
-          <button type="button" @click="answerShared(true)">Replace mine</button>
-          <button type="button" @click="answerShared(false)">Keep mine</button>
-        </p>
+    <UModal
+      :open="shareOpen"
+      title="Open the shared trip?"
+      :close="false"
+      @update:open="(open: boolean) => !open && answerShared(false)"
+      @after:leave="incoming = null"
+    >
+      <template #body>
+        <div v-if="incoming" class="space-y-2">
+          <p>
+            The link has {{ incoming.cities.length }} {{ incoming.cities.length === 1 ? 'city' : 'cities' }}:
+            {{ listNames(incoming.cities) }}{{
+              incoming.route.length > 0 ? `, and a route with ${incoming.route.length} stops` : ''
+            }}.
+          </p>
+          <p>It replaces {{ replacedText }}.</p>
+        </div>
       </template>
-    </dialog>
-  </main>
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton label="Keep mine" color="neutral" variant="outline" @click="answerShared(false)" />
+          <UButton label="Replace mine" @click="answerShared(true)" />
+        </div>
+      </template>
+    </UModal>
+  </UApp>
 </template>
-
-<style scoped>
-.app {
-  display: grid;
-  grid-template-columns: 1fr 280px;
-  grid-template-rows: auto 1fr;
-  height: 100vh;
-}
-.header {
-  grid-column: 1 / -1;
-  padding: 20px 24px 0;
-}
-.header h1 {
-  margin: 0;
-  font-size: 20px;
-}
-.header p {
-  margin: 4px 0 0;
-  color: #64748b;
-  font-size: 14px;
-}
-.canvas {
-  position: relative;
-  min-height: 0;
-}
-.route {
-  display: flex;
-  flex-direction: column;
-  padding: 16px 24px;
-  border-left: 1px solid #e2e8f0;
-  overflow-y: auto;
-}
-.credits {
-  margin: auto 0 0; /* pushed to the bottom of the panel */
-  padding-top: 16px;
-  font-size: 11px;
-  color: #64748b;
-}
-.credits a {
-  color: inherit;
-}
-.hint {
-  color: #64748b;
-}
-.cities {
-  padding-bottom: 8px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid #e2e8f0;
-}
-.buttons {
-  display: flex;
-  gap: 8px;
-}
-.cities .hint,
-.error {
-  font-size: 13px;
-}
-.error {
-  color: #b91c1c;
-}
-.manual-link {
-  display: block;
-  width: 100%;
-  margin-top: 4px;
-  font: inherit;
-}
-.share-dialog {
-  max-width: 420px;
-  padding: 20px 24px;
-  border: 1px solid #cbd5e1;
-}
-.share-dialog h2 {
-  margin: 0 0 8px;
-  font-size: 18px;
-}
-.share-dialog::backdrop {
-  background: rgb(15 23 42 / 0.3);
-}
-.mode {
-  padding-bottom: 16px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid #e2e8f0;
-}
-.segmented button[aria-pressed='true'] {
-  font-weight: 700;
-}
-.mode .hint {
-  font-size: 13px;
-}
-</style>

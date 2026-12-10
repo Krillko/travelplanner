@@ -1,7 +1,4 @@
-import { createApp } from 'vue'
 import VueKonva, * as konvaComponents from 'vue-konva'
-import App from './App.vue'
-import './style.css'
 
 // vue-konva's shape components (Group, Circle, …) read their event listeners from `attrs`
 // themselves but don't set `inheritAttrs: false` (only Stage does). So Vue warns "Extraneous
@@ -13,4 +10,6 @@ for (const component of Object.values(konvaComponents)) {
   }
 }
 
-createApp(App).use(VueKonva).mount('#app')
+export default defineNuxtPlugin((nuxtApp) => {
+  nuxtApp.vueApp.use(VueKonva)
+})

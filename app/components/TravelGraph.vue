@@ -223,11 +223,19 @@ onBeforeUnmount(() => {
 /** What's on screen now, e.g. to start the Free view from. */
 const copyPositions = () => new Map([...shown.value].map(([id, p]) => [id, { ...p }]))
 
-function selectView(view: View) {
+function selectView(value: string | number) {
+  const view = viewItems.find((v) => v.value === value)?.value
+  if (!view) return
   // The first visit to Free starts from what's on screen now.
   if (view === 'free' && props.free.size === 0) emit('freeze', copyPositions())
   else emit('update:view', view)
 }
+
+const viewItems = [
+  { label: 'Map', value: 'map', title: 'Cities at their real places on a map' },
+  { label: 'Travel time', value: 'time', title: 'Line length is driving time' },
+  { label: 'Free', value: 'free', title: 'Your own arrangement: drag cities anywhere' },
+] satisfies { label: string; value: View; title: string }[]
 
 // --- Camera: layout space -> screen, with zoom and pan ---------------------------
 // Applied in our own transform (not by scaling the Konva stage), so dots, names, labels and
@@ -672,27 +680,30 @@ function onStageClick(e: KonvaEventObject<MouseEvent>) {
     panned = false // the end of a pan, not a click
     return
   }
-  closeMenu()
+  // No closeMenu() here: the menu closes itself on a click elsewhere, and Konva also fires click
+  // for the right-button release that opened it.
   if (isLeftClick(e) && e.target === e.target.getStage()) emit('deselect')
 }
 
 // --- Context menu (right click on a city) -----------------------------------
-const MENU_W = 140
-const MENU_H = 40
+// A dropdown menu opened at the pointer: its trigger is an invisible point placed there. It closes
+// itself on Esc, a click elsewhere or a pick; panning, zooming and dragging close it too.
+/** x, y: the pointer, relative to the canvas. */
 const menu = ref<{ cityId: string; x: number; y: number } | null>(null)
-const menuEl = ref<HTMLDivElement>()
 
-async function openMenu(cityId: string, e: KonvaEventObject<MouseEvent>) {
+const menuOpen = computed({
+  get: () => menu.value !== null,
+  set: (open) => {
+    if (!open) closeMenu()
+  },
+})
+
+const menuItems = [{ label: 'Remove', icon: 'i-lucide-trash-2', onSelect: removeFromMenu }]
+
+function openMenu(cityId: string, e: KonvaEventObject<MouseEvent>) {
   e.evt.preventDefault() // no browser menu
   const pos = e.target.getStage()?.getPointerPosition()
-  if (!pos) return
-  menu.value = {
-    cityId,
-    x: Math.min(pos.x, size.value.width - MENU_W - 4),
-    y: Math.min(pos.y, size.value.height - MENU_H - 4),
-  }
-  await nextTick()
-  menuEl.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+  if (pos) menu.value = { cityId, ...pos }
 }
 
 function closeMenu() {
@@ -703,25 +714,10 @@ function removeFromMenu() {
   if (menu.value) emit('remove', menu.value.cityId)
   closeMenu()
 }
-
-function onWindowPointerDown(e: PointerEvent) {
-  if (menu.value && !menuEl.value?.contains(e.target as Node)) closeMenu()
-}
-function onWindowKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') closeMenu()
-}
-onMounted(() => {
-  window.addEventListener('pointerdown', onWindowPointerDown)
-  window.addEventListener('keydown', onWindowKey)
-})
-onBeforeUnmount(() => {
-  window.removeEventListener('pointerdown', onWindowPointerDown)
-  window.removeEventListener('keydown', onWindowKey)
-})
 </script>
 
 <template>
-  <div ref="container" class="graph">
+  <div ref="container" class="absolute inset-0">
     <v-stage
       :config="{ width: size.width, height: size.height }"
       @click="onStageClick"
@@ -882,121 +878,61 @@ onBeforeUnmount(() => {
       </v-layer>
     </v-stage>
 
-    <div class="views" role="group" aria-label="View">
-      <button
-        type="button"
-        :aria-pressed="props.view === 'map'"
-        title="Cities at their real places on a map"
-        @click="selectView('map')"
-      >
-        Map
-      </button>
-      <button
-        type="button"
-        :aria-pressed="props.view === 'time'"
-        title="Line length is driving time"
-        @click="selectView('time')"
-      >
-        Travel time
-      </button>
-      <button
-        type="button"
-        :aria-pressed="props.view === 'free'"
-        title="Your own arrangement: drag cities anywhere"
-        @click="selectView('free')"
-      >
-        Free
-      </button>
-    </div>
+    <UTabs
+      class="absolute top-3 left-4"
+      :items="viewItems"
+      :model-value="props.view"
+      :content="false"
+      size="sm"
+      aria-label="View"
+      @update:model-value="selectView"
+    >
+      <template #default="{ item }">
+        <span :title="item.title">{{ item.label }}</span>
+      </template>
+    </UTabs>
 
-    <p v-if="cities.length === 0" class="empty">Search for a city to add it, or use Test populate.</p>
+    <p v-if="cities.length === 0" class="pointer-events-none absolute inset-x-0 top-[45%] text-center text-toned">
+      Search for a city to add it, or use Test populate.
+    </p>
 
-    <div class="corner">
-      <button type="button" :disabled="isCentered" title="Fit all cities in view" @click="centerView()">Center</button>
-      <button
+    <div class="absolute bottom-4 left-4 flex gap-2">
+      <UButton
+        label="Center"
+        icon="i-lucide-scan"
+        color="neutral"
+        variant="outline"
+        size="sm"
+        :disabled="isCentered"
+        title="Fit all cities in view"
+        @click="centerView()"
+      />
+      <UButton
         v-if="props.view === 'free' && cities.length > 0"
-        type="button"
+        label="Reset"
+        icon="i-lucide-rotate-ccw"
+        color="neutral"
+        variant="outline"
+        size="sm"
         :disabled="isTimeLayout"
         title="Rearrange the cities as in the Travel time view"
         @click="resetFree"
-      >
-        Reset
-      </button>
+      />
     </div>
 
-    <div
-      v-if="menu"
-      ref="menuEl"
-      class="menu"
-      role="menu"
-      :style="{ left: `${menu.x}px`, top: `${menu.y}px`, minWidth: `${MENU_W}px` }"
-      @contextmenu.prevent
+    <UDropdownMenu
+      v-model:open="menuOpen"
+      :items="menuItems"
+      :modal="false"
+      :content="{ side: 'bottom', align: 'start', sideOffset: 2 }"
+      :ui="{ content: 'min-w-36' }"
     >
-      <button
-        type="button"
-        role="menuitem"
-        @click="removeFromMenu"
-      >
-        Remove
-      </button>
-    </div>
+      <span
+        class="pointer-events-none absolute size-0"
+        :style="{ left: `${menu?.x ?? 0}px`, top: `${menu?.y ?? 0}px` }"
+        aria-hidden="true"
+      />
+    </UDropdownMenu>
   </div>
 </template>
 
-<style scoped>
-.graph {
-  position: absolute;
-  inset: 0;
-}
-.views {
-  position: absolute;
-  left: 16px;
-  top: 12px;
-}
-.views button[aria-pressed='true'] {
-  font-weight: 700;
-}
-.empty {
-  position: absolute;
-  top: 45%;
-  left: 0;
-  right: 0;
-  margin: 0;
-  text-align: center;
-  color: #475569;
-  pointer-events: none;
-}
-.corner {
-  position: absolute;
-  left: 16px;
-  bottom: 16px;
-  display: flex;
-  gap: 8px;
-}
-.menu {
-  position: absolute;
-  z-index: 1;
-  padding: 4px;
-  background: #fff;
-  border: 1px solid #cbd5e1;
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
-}
-.menu button {
-  display: block;
-  width: 100%;
-  padding: 6px 8px;
-  text-align: left;
-  font: inherit;
-  background: none;
-  border: 0;
-  cursor: pointer;
-}
-.menu button:hover:not(:disabled),
-.menu button:focus-visible {
-  background: #e2e8f0;
-}
-.menu button:disabled {
-  color: #94a3b8;
-  cursor: default;
-}
-</style>

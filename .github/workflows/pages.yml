@@ -25,13 +25,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build
+      - run: npm run generate
         env:
           # Built into the public page, so anyone can read it there (see AGENTS.md).
-          VITE_ORS_API_KEY: ${{ secrets.VITE_ORS_API_KEY }}
+          NUXT_PUBLIC_ORS_API_KEY: ${{ secrets.VITE_ORS_API_KEY }}
+          # Served from https://krillko.github.io/travelplanner/
+          NUXT_APP_BASE_URL: /travelplanner/
+          NITRO_PRESET: github_pages
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: dist
+          path: .output/public
 
   deploy:
     needs: build

@@ -1,15 +1,27 @@
 # Travel planner – agent notes
 
 Prototype for a road-trip planning tool: check approximate driving times between cities and
-build a day-by-day plan. This repo is a throwaway test bed for ideas; if it goes ahead it will be
-rebuilt in **Nuxt**.
+build a day-by-day plan. A test bed for ideas, built in **Nuxt** (moved from plain Vue + Vite in
+December 2026).
 
 ## Stack
 
-- Vue 3 + Vite, **TypeScript only** (strict). No `.js` source files.
-- Canvas: **Konva** via `vue-konva` (works in Nuxt as a client-only component).
-- `npm run dev` · `npm run typecheck` · `npm run build`
-- `npm run build:map` regenerates `src/data/world-map.json` (committed; only needed when changing
+- **Nuxt 4** (`app/` directory), **TypeScript only** (strict, plus no unused locals/parameters).
+  No `.js` source files.
+- **Client-only SPA** (`ssr: false`): Konva, localStorage and the travel time API all live in the
+  browser. `npm run generate` builds the static site for GitHub Pages; there are no server routes
+  yet, since Pages can't run them.
+- **Nuxt UI 4** (Tailwind CSS 4) for the UI around the canvas: buttons, the city search
+  (`UInputMenu`), modals, the context menu (`UDropdownMenu`), the Map/Travel time/Free and
+  Add/Plan switches (`UTabs`). Styling is Tailwind classes; no scoped CSS left.
+  - Light mode only (`ui.colorMode: false`): the canvas colours are made for a light background.
+  - No web fonts (`ui.fonts: false`): system fonts, like the canvas.
+  - Icons: Lucide, bundled into the client (`icon.clientBundle.scan`), since a static site has
+    no icon server route and would otherwise fetch them from the Iconify API.
+- Canvas: **Konva** via `vue-konva`, registered in `app/plugins/konva.client.ts`.
+- `lib/` and `data/` are plain TS modules with explicit imports (not auto-imported `utils/`).
+- `npm run dev` · `npm run typecheck` · `npm run generate` (static site) · `npm run build`
+- `npm run build:map` regenerates `app/data/world-map.json` (committed; only needed when changing
   the map simplification in `scripts/build-map.ts`).
 
 ## Product decisions
@@ -21,11 +33,11 @@ rebuilt in **Nuxt**.
 - **No map tiles, no distance or scale bar.** The only map is the super-simplified background of
   the Map view.
 - **Line length = driving time** only in the Travel time view (`layoutByTravelTime` in
-  `src/lib/layout.ts`).
+  `app/lib/layout.ts`).
 - **Not every leg is drawn.** A leg is hidden when driving via another city takes at most 5%
   longer (e.g. Stockholm–Gothenburg passes Jönköping). Otherwise an exact time-scaled layout is
   impossible and the graph gets cluttered. The time is still used for routes
-  (`src/lib/network.ts`).
+  (`app/lib/network.ts`).
 - **Selected city** = last clicked city, in either mode. It shows lines to *all* other cities
   (including hidden legs, which are not to scale even in the Travel time view); every other line is dimmed. Clicking empty
   canvas, focusing the city search or adding a city clears the selection.
@@ -36,13 +48,14 @@ rebuilt in **Nuxt**.
 - **openrouteservice (ORS)**, free plan, OpenStreetMap data. Chosen over Google: no billing
   account, one provider for both city search (autocomplete) and the time matrix, and no
   storage/caching restrictions.
-- Behind `TravelTimeProvider` (`src/lib/providers/`), so Google etc. can be added later.
+- Behind `TravelTimeProvider` (`app/lib/providers/`), so Google etc. can be added later.
 - Base URL is **api.heigit.org** (`/openrouteservice/v2/...` for routing, `/pelias/v1/...` for
   geocoding). The old api.openrouteservice.org was shut down in Nov 2026 and returns 410; most
   docs and examples online still use it.
-- Key: `VITE_ORS_API_KEY` in `.env.local` (see `.env.example`). Without a key the app runs on the
-  hard-coded demo times in `src/data/trip.ts`. In this Vue test the key is visible in the
-  browser; in Nuxt it must move behind a server route.
+- Key: `NUXT_PUBLIC_ORS_API_KEY` in `.env` (see `.env.example`; Nuxt reads only `.env`), read as
+  `runtimeConfig.public.orsApiKey`. Without a key the app runs on the
+  hard-coded demo times in `app/data/trip.ts`. The key is visible in the browser; hiding it means
+  a Nuxt server route, which needs hosting that runs a server (not GitHub Pages).
 - Fetched times are cached in localStorage per coordinate pair, so each pair is fetched once.
   Adding a city costs one matrix request (new city × all cities).
 - A side project: Google accounts, if ever needed, are the owner's personal Gmail, not work.
@@ -50,19 +63,19 @@ rebuilt in **Nuxt**.
 ## Cities
 
 - **No fixed start city.** All cities are ordinary and can be removed. A first visit starts with
-  Stockholm in the list (`defaultCityId` in `src/data/trip.ts`). The list is kept in localStorage
-  with no expiry (`src/lib/cityStore.ts`, `cities:v2`; v1 didn't store Stockholm, so it's added
+  Stockholm in the list (`defaultCityId` in `app/data/trip.ts`). The list is kept in localStorage
+  with no expiry (`app/lib/cityStore.ts`, `cities:v2`; v1 didn't store Stockholm, so it's added
   when moving a v1 list over).
 - "Clear all cities" empties the list (and the route, Free arrangement and selection); the canvas
   then shows a hint. Cached travel times are kept, so re-adding a city costs no API calls.
-- "Test populate" adds the prototype cities from `src/data/trip.ts`.
+- "Test populate" adds the prototype cities from `app/data/trip.ts`.
 - Right-click a city on the canvas for its context menu (for now only "Remove"). Removing a city
   also removes it from the route. Right-click never selects or adds.
 - A city within ~0.05° of an existing one counts as the same place (no duplicates).
 
 ## Easter eggs
 
-- Only for cities picked in the search. `src/lib/easterEggs.ts` decides what happens and whether
+- Only for cities picked in the search. `app/lib/easterEggs.ts` decides what happens and whether
   the city is still added; `EasterEggDialog.vue` shows it in a modal (Close, Esc or backdrop
   closes it).
 - The geocoder's names follow the browser language ("Moskva, Ryssland", "Nordkorea"): match on
@@ -81,7 +94,7 @@ rebuilt in **Nuxt**.
   version would store trips on a server.
 - **"Copy link with data"** puts the cities, the Free arrangement, the view, the route and the
   cached travel times between those cities in the URL fragment (`#data=…`, deflated JSON,
-  base64url; `src/lib/shareLink.ts`). The fragment never reaches a server.
+  base64url; `app/lib/shareLink.ts`). The fragment never reaches a server.
 - The route arrives with the link but, like any route, isn't saved locally: a reload loses it.
 - Opening a link only asks ("Replace mine" / "Keep mine") when the visitor would lose something:
   other cities (not just the default Stockholm), a different Free arrangement, or a different
@@ -113,7 +126,7 @@ Selector at the top left of the canvas; the chosen view is kept in localStorage.
   each drawn line, with tiny ISO country codes on each side (`SE │ NO`). Time labels move aside so
   they never cover one. Positions come from the **straight line between the two cities** (not the
   road), and a country change across water (Malmö → Copenhagen) is marked mid-water
-  (`borderCrossings` in `src/lib/worldMap.ts`).
+  (`borderCrossings` in `app/lib/worldMap.ts`).
 - **The map is a first test, to be revisited in Nuxt** (server API for the countries in view
   instead of the bundled world file); see FUTURE.md.
 
@@ -147,7 +160,7 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
 - **plan** – clicking only selects.
 - **Both modes**: clicking selects the city, and cities can be dragged (a drag is not a click, so
   it never adds a stop). Dragging switches to the Free view (see Views); moved lines are drawn
-  normally (not dashed). The time layout is deterministic (seeded shuffle in `src/lib/layout.ts`),
+  normally (not dashed). The time layout is deterministic (seeded shuffle in `app/lib/layout.ts`),
   so the Travel time view looks the same on every load.
 
 ## Route list
@@ -171,8 +184,10 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
   - **Route start** (the route's first stop): square marker and "(start)" in the name. No marker
     when the route is empty.
 - Palette so far: slate (neutral), blue `#2563eb` (route), orange `#ea580c` (selection).
-- Design is skipped for now: plain, functional styling only. (The IVEO Design System is the
-  org default once design matters.)
+  Nuxt UI's primary colour is **blue**, not its default green (`app/app.config.ts`), so the UI
+  never puts green next to the orange selection.
+- Design is skipped for now: Nuxt UI's defaults, plain and functional. (The IVEO Design System
+  is the org default once design matters.)
 
 ## Repository and preview
 
@@ -185,11 +200,13 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
   (openrouteservice by HeiGIT, OpenStreetMap contributors, Natural Earth), as does `README.md`.
   Keep them when changing the UI.
 - The preview has `noindex, nofollow`: it's a demo for a few people, not a public site.
-- The ORS key comes from the repo secret `VITE_ORS_API_KEY` and is **built into the public page**,
-  so anyone can read it there. Accepted for now; to be solved (e.g. a Nuxt server route).
+- The ORS key comes from the repo secret `VITE_ORS_API_KEY` (the name is from the Vite days; the
+  workflow passes it as `NUXT_PUBLIC_ORS_API_KEY`) and is **built into the public page**, so
+  anyone can read it there. Accepted for now; to be solved (a Nuxt server route, on other hosting).
 - Commits use the owner's personal Gmail (`git config user.email` in this repo), never the work
   address. Commits before 2026-12-10 use the GitHub noreply address.
-- `base: './'` in `vite.config.ts` keeps asset paths relative for the `/travelplanner/` subpath.
+- The workflow sets `NUXT_APP_BASE_URL=/travelplanner/` for the Pages subpath (dev runs at `/`)
+  and `NITRO_PRESET=github_pages` (adds `.nojekyll` and a 404 page). It deploys `.output/public`.
 
 ## Working agreements
 

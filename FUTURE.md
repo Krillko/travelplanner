@@ -22,12 +22,21 @@ What we know:
 - Directions also supports avoiding ferries; the matrix doesn't.
 - Visualisation must not rely on colour alone (see AGENTS.md).
 
-## Revisit the background map (must do when moving to Nuxt)
+## Server hosting: hide the API key, serve the map
+
+The app is now Nuxt, but still a client-only static site on GitHub Pages, which can't run server
+routes. Moving to hosting that runs Nuxt's server (Nitro) would allow:
+
+- **The ORS key behind a server route** (`server/api/…` with a private `runtimeConfig` key),
+  instead of built into the public page.
+- **The background map from a server API** (next section).
+
+## Revisit the background map (needs server hosting)
 
 The Map view's background map is a first test and needs revisiting.
 
-- Today the whole world (`src/data/world-map.json`, ~230 KB, ~100 points per country) is bundled
-  into the app. In Nuxt, a **server API** should deliver only the countries in view, at a
+- Today the whole world (`app/data/world-map.json`, ~230 KB, ~100 points per country) is bundled
+  into the app. A Nuxt **server API** should deliver only the countries in view, at a
   resolution that fits the zoom level.
 - **Resolution**: blocky coastlines, small islands dropped (< 2,000 km²), simplified coasts
   across narrow straits can overlap, and coastal cities can sit just off the coarse coast

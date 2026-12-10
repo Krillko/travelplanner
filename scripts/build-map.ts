@@ -1,5 +1,5 @@
 /**
- * Builds src/data/world-map.json: a super-simplified world map (country outlines and national
+ * Builds app/data/world-map.json: a super-simplified world map (country outlines and national
  * borders) for the background of the Map view and for border-crossing detection.
  *
  * Source: Natural Earth 1:50m admin-0 countries (public domain) via the world-atlas package.
@@ -315,7 +315,7 @@ const json = JSON.stringify({
   countries: outCountries,
   borders,
 })
-writeFileSync(new URL('../src/data/world-map.json', import.meta.url), json)
+writeFileSync(new URL('../app/data/world-map.json', import.meta.url), json)
 
 const counts = outCountries.map((c) => ({ name: c.name, n: c.rings.reduce((s, r) => s + r.length / 2, 0) }))
 counts.sort((a, b) => b.n - a.n)

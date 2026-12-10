@@ -50,79 +50,49 @@ function onDragEnd() {
 </script>
 
 <template>
-  <div class="route-list" @pointerdown="emit('interact')">
-    <h2>Route</h2>
+  <div @pointerdown="emit('interact')">
+    <h2 class="mb-2 font-semibold">Route</h2>
     <ol>
       <li
         v-for="(row, i) in rows"
         :key="row.uid"
         draggable="true"
-        :class="{ dragging: dragIndex === i }"
+        class="grid cursor-grab grid-cols-[12px_20px_1fr_auto_24px] items-center gap-1.5 py-1"
+        :class="{ 'opacity-40': dragIndex === i }"
         @dragstart="onDragStart(i, $event)"
         @dragover="onDragOver(i, $event)"
         @drop.prevent
         @dragend="onDragEnd"
       >
-        <span class="handle" aria-hidden="true">⠿</span>
-        <span class="num">{{ i + 1 }}.</span>
-        <strong>{{ row.name }}</strong>
-        <span class="time">{{ row.minutes === null ? 'start' : formatDuration(row.minutes) }}</span>
-        <button type="button" class="remove" :aria-label="`Remove ${row.name}`" title="Remove" @click="emit('remove', i)">
-          ×
-        </button>
+        <UIcon name="i-lucide-grip-vertical" class="text-dimmed" aria-hidden="true" />
+        <span class="text-muted">{{ i + 1 }}.</span>
+        <strong class="truncate font-semibold">{{ row.name }}</strong>
+        <span class="whitespace-nowrap text-muted">{{ row.minutes === null ? 'start' : formatDuration(row.minutes) }}</span>
+        <UButton
+          icon="i-lucide-x"
+          color="neutral"
+          variant="ghost"
+          size="xs"
+          :aria-label="`Remove ${row.name}`"
+          title="Remove"
+          @click="emit('remove', i)"
+        />
       </li>
     </ol>
-    <p v-if="rows.length === 0" class="hint">Click a city to start the route.</p>
-    <p v-else-if="rows.length === 1" class="hint">Click a city to add the next stop.</p>
-    <p class="total">
+    <p v-if="rows.length === 0" class="text-sm text-muted">Click a city to start the route.</p>
+    <p v-else-if="rows.length === 1" class="mt-1 text-sm text-muted">Click a city to add the next stop.</p>
+    <p class="mt-3 border-t border-default pt-2">
       Total: <strong>{{ formatDuration(totalMinutes) }}</strong>
     </p>
-    <button type="button" :disabled="rows.length === 0" title="Empty the route" @click="emit('reset')">Reset route</button>
+    <UButton
+      class="mt-3"
+      label="Reset route"
+      color="neutral"
+      variant="outline"
+      size="sm"
+      title="Empty the route"
+      :disabled="rows.length === 0"
+      @click="emit('reset')"
+    />
   </div>
 </template>
-
-<style scoped>
-h2 {
-  margin: 0 0 8px;
-  font-size: 16px;
-}
-ol {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-li {
-  display: grid;
-  grid-template-columns: 12px 20px 1fr auto 24px;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 0;
-}
-li {
-  cursor: grab;
-}
-li.dragging {
-  opacity: 0.4;
-}
-.time {
-  white-space: nowrap;
-}
-.handle {
-  color: #94a3b8;
-}
-.num,
-.time,
-.hint {
-  color: #64748b;
-}
-.remove {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  line-height: 1;
-}
-.total {
-  padding-top: 8px;
-  border-top: 1px solid #e2e8f0;
-}
-</style>
