@@ -62,13 +62,16 @@ rebuilt in **Nuxt**.
 
 ## Sharing
 
-- **"Copy link with data"** puts the cities, the Free arrangement, the view and the cached travel
-  times between those cities in the URL fragment (`#data=…`, deflated JSON, base64url;
-  `src/lib/shareLink.ts`). The fragment never reaches a server. About 1 KB for ten cities.
-- **The route is not shared** (it isn't saved anywhere yet).
-- Opening a link: if the visitor has no data of their own (or only the default Stockholm), or the
-  same cities and arrangement, it loads directly. Otherwise a dialog asks "Replace mine" or
-  "Keep mine". The shared travel times are kept either way, so opening a link costs no API calls.
+- **A stopgap for the prototype.** Don't spend effort on the link's format or length; a real
+  version would store trips on a server.
+- **"Copy link with data"** puts the cities, the Free arrangement, the view, the route and the
+  cached travel times between those cities in the URL fragment (`#data=…`, deflated JSON,
+  base64url; `src/lib/shareLink.ts`). The fragment never reaches a server.
+- The route arrives with the link but, like any route, isn't saved locally: a reload loses it.
+- Opening a link only asks ("Replace mine" / "Keep mine") when the visitor would lose something:
+  other cities (not just the default Stockholm), a different Free arrangement, or a different
+  non-empty route. Otherwise it loads directly. The shared travel times are kept either way, so
+  opening a link costs no API calls.
 - A link pasted into an open tab works too (`hashchange`). The `#data=…` is removed from the
   address bar once handled, so a reload doesn't load it again.
 - Link data is untrusted: it is validated, and a broken link shows an error without touching

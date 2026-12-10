@@ -1,17 +1,21 @@
 import type { City, Point, View } from '../types'
 
 /**
- * "Copy link with data": the user's saved data in the URL fragment (#data=…), as deflated,
- * base64url-encoded JSON. The fragment never reaches the server, and deflate keeps it short
- * (about 1 KB for ten cities).
+ * "Copy link with data": the user's data in the URL fragment (#data=…), as deflated,
+ * base64url-encoded JSON. The fragment never reaches the server.
  *
- * Carries the cities, the Free arrangement, the view and the cached travel times between those
- * cities (so opening the link needs no API calls). Not the route: it isn't saved anywhere.
+ * Carries the cities, the Free arrangement, the view, the route and the cached travel times
+ * between those cities (so opening the link needs no API calls).
+ *
+ * A stopgap for the prototype: the format and length don't matter, a real version would store
+ * trips on a server.
  */
 export interface SharedData {
   cities: City[]
   free: Record<string, Point>
   view: View
+  /** The route: city ids in travel order. */
+  route: string[]
   /** Travel time cache entries, keyed like TravelTimeCache. */
   times: Record<string, number>
 }
@@ -85,6 +89,9 @@ function validate(raw: unknown): SharedData {
     }
   }
 
+  // Optional: links copied before the route was shared don't have it.
+  const route = Array.isArray(raw.route) ? raw.route.filter((id): id is string => typeof id === 'string' && ids.has(id)) : []
+
   const views: readonly View[] = ['map', 'time', 'free']
   const view = views.find((v) => v === raw.view) ?? 'map'
 
@@ -94,5 +101,5 @@ function validate(raw: unknown): SharedData {
       if (isNumber(minutes) && minutes > 0) times[key] = minutes
     }
   }
-  return { cities, free, view, times }
+  return { cities, free, view, route, times }
 }

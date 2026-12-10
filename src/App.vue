@@ -207,6 +207,7 @@ async function copyLink() {
     cities: cities.value,
     free: Object.fromEntries(free.value),
     view: view.value,
+    route: stops.value.map((s) => s.cityId),
     times: cache.entries(cities.value),
   })
   try {
@@ -231,19 +232,35 @@ function applyShared(data: SharedData) {
   free.value = new Map(Object.entries(data.free))
   view.value = data.view
   selectedId.value = null
-  reset()
+  stops.value = data.route.map(makeStop)
+  mergeRepeats() // in case the check of the link's data dropped a stop in between
   void fetchMissingTimes()
 }
 
-/** Would opening `data` replace something of the user's? Not if it's the same, or if they only have the default city. */
+/**
+ * Would opening `data` lose something of the user's? Only asks then: not for the same data, not
+ * when they only have the default city, and not when the link just adds a route or arrangement.
+ */
 function wouldReplace(data: SharedData): boolean {
   const ids = (list: City[]) => list.map((c) => c.id).join('|')
-  const same =
-    ids(cities.value) === ids(data.cities) && JSON.stringify(Object.fromEntries(free.value)) === JSON.stringify(data.free)
-  const onlyDefault =
-    free.value.size === 0 && cities.value.every((c) => c.id === defaultCityId)
-  return !same && !onlyDefault
+  const route = stops.value.map((s) => s.cityId)
+  const citiesLost =
+    ids(cities.value) !== ids(data.cities) && !cities.value.every((c) => c.id === defaultCityId)
+  const freeLost = free.value.size > 0 && JSON.stringify(Object.fromEntries(free.value)) !== JSON.stringify(data.free)
+  const routeLost = route.length > 0 && route.join('|') !== data.route.join('|')
+  return citiesLost || freeLost || routeLost
 }
+
+/** What of the user's a shared link replaces, for the dialog: "your own 2 cities (…), your route and …". */
+const replacedText = computed(() => {
+  const n = cities.value.length
+  const parts = [
+    `your own ${n} ${n === 1 ? 'city' : 'cities'} (${listNames(cities.value)})`,
+    ...(stops.value.length > 0 ? ['your route'] : []),
+    ...(free.value.size > 0 ? ['your Free arrangement'] : []),
+  ]
+  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+})
 
 function answerShared(replace: boolean) {
   if (replace && incoming.value) applyShared(incoming.value)
@@ -332,7 +349,7 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
         <p class="buttons">
           <button
             type="button"
-            title="A link with your cities, layout and view (not the route)"
+            title="A link with your cities, route, layout and view"
             :disabled="cities.length === 0"
             @click="copyLink"
           >
@@ -385,12 +402,11 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
         <h2>Open the shared trip?</h2>
         <p>
           The link has {{ incoming.cities.length }} {{ incoming.cities.length === 1 ? 'city' : 'cities' }}:
-          {{ listNames(incoming.cities) }}.
+          {{ listNames(incoming.cities) }}{{
+            incoming.route.length > 0 ? `, and a route with ${incoming.route.length} stops` : ''
+          }}.
         </p>
-        <p>
-          It replaces your own {{ cities.length }} {{ cities.length === 1 ? 'city' : 'cities' }}
-          ({{ listNames(cities) }}){{ free.size > 0 ? ' and your Free arrangement' : '' }}.
-        </p>
+        <p>It replaces {{ replacedText }}.</p>
         <p class="buttons">
           <button type="button" @click="answerShared(true)">Replace mine</button>
           <button type="button" @click="answerShared(false)">Keep mine</button>
