@@ -8,6 +8,10 @@ export default defineNuxtConfig({
   // no server rendering: `nuxt generate` gives a static site for GitHub Pages.
   ssr: false,
 
+  // HTTPS in dev, with a locally trusted certificate that the Nuxt CLI makes with mkcert and keeps
+  // in its cache (not in the repo). Without mkcert it falls back to a self-signed one.
+  devServer: { https: true },
+
   ui: {
     // Light only: the canvas colours are made for a light background.
     colorMode: false,

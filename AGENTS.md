@@ -21,6 +21,10 @@ December 2026).
 - Canvas: **Konva** via `vue-konva`, registered in `app/plugins/konva.client.ts`.
 - `lib/` and `data/` are plain TS modules with explicit imports (not auto-imported `utils/`).
 - `npm run dev` · `npm run typecheck` · `npm run generate` (static site) · `npm run build`
+- The dev server runs on **HTTPS** only (`devServer.https`), at https://localhost:3000. The Nuxt
+  CLI makes a locally trusted certificate with mkcert (installed, its CA in the system keychain)
+  and caches it outside the repo. Firefox doesn't trust it without `brew install nss` and
+  `mkcert -install`.
 - `npm run build:map` regenerates `app/data/world-map.json` (committed; only needed when changing
   the map simplification in `scripts/build-map.ts`).
 
