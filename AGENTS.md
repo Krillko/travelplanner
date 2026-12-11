@@ -139,7 +139,13 @@ Selector at the top left of the canvas; the chosen view is kept in localStorage.
   arrangement). Picking Free the first time also starts from the current view. A city added later
   starts at its Map position. Picking Map or Travel time leaves Free saved meanwhile. **Reset**
   (next to Center, Free view only) rearranges the cities as in the Travel time view and recenters;
-  greyed out when they already are.
+  greyed out when they already are. **Tidy up** (next to it, Free only, 2+ cities) moves cities
+  apart so dots and names don't overlap (`app/lib/declutter.ts`). Names keep their pixel size,
+  so it works in screen px at the fitted zoom: each city gets a box with room for its name on
+  any side, overlapping boxes are pushed apart (each pair along the axis needing the least
+  movement) within the area Center fits, then it recenters. Greyed out when nothing overlaps.
+  It doesn't steer lines or time labels away from names. Best effort for the current window
+  size.
 - **Border crossings** (Travel time and Free only; the Map shows the borders): a short line across
   each drawn line, with tiny ISO country codes on each side (`SE │ NO`). Time labels move aside so
   they never cover one. Positions come from the **straight line between the two cities** (not the

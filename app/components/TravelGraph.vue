@@ -6,6 +6,7 @@ import { geoProjection, layoutByTravelTime } from '../lib/layout'
 import { formatDuration } from '../lib/format'
 import { legKey } from '../lib/network'
 import { borderCrossings } from '../lib/worldMap'
+import { declutter, hasOverlap, type Footprint } from '../lib/declutter'
 import MapBackground from './MapBackground.vue'
 
 const props = defineProps<{
@@ -329,6 +330,54 @@ const isTimeLayout = computed(() => {
 /** Free view's Reset: start the arrangement over from the Travel time layout, and fit it in view. */
 async function resetFree() {
   emit('freeze', new Map([...timeLayout.value.positions].map(([id, p]) => [id, { ...p }])))
+  await nextTick() // let the new positions arrive before fitting them
+  centerView()
+}
+
+// --- Free view's "Tidy up": move cities apart so dots and names don't overlap --------------------
+// Names keep their pixel size at any zoom, so this works in screen px at the fitted zoom, and keeps
+// the cities inside the area Center fits: after re-centring it looks as computed.
+const NAME_FONT = `600 16px ${LABEL_FONT_FAMILY}`
+/**
+ * Room around a dot for its name, which can end up on any side (away from its lines): beside it
+ * (CITY_GAP plus the name's width), or above or below it (CITY_HALF_H: gap, a line of text, air).
+ */
+const CITY_GAP = 18
+const CITY_HALF_H = 40
+
+function nameWidth(text: string) {
+  measureCtx.font = NAME_FONT
+  return Math.ceil(measureCtx.measureText(text).width)
+}
+
+/**
+ * Each city's footprint at the fitted zoom: its dot, and room for its name on either side (the
+ * side is chosen later, away from its lines), plus the area the centres may use.
+ */
+function footprints() {
+  const f = fit.value
+  const ids = [...positions.value.keys()]
+  const items: Footprint[] = ids.map((id) => {
+    const p = positions.value.get(id)!
+    const city = cityById.value.get(id)
+    const name = city?.name ?? id
+    const text = id === props.stops[0] ? `${name} (start)` : name
+    return { x: p.x * f.k + f.tx, y: p.y * f.k + f.ty, halfW: CITY_GAP + nameWidth(text), halfH: CITY_HALF_H }
+  })
+  const { width, height } = size.value
+  return { ids, items, f, box: { x0: PADDING_X, y0: PADDING_Y, x1: width - PADDING_X, y1: height - PADDING_Y } }
+}
+
+/** Greyed out when nothing overlaps. */
+const isTidy = computed(() => !hasOverlap(footprints().items))
+
+async function tidyUp() {
+  const { ids, items, f, box } = footprints()
+  const moved = declutter(items, box)
+  emit(
+    'freeze',
+    new Map(ids.map((id, i) => [id, { x: (moved[i]!.x - f.tx) / f.k, y: (moved[i]!.y - f.ty) / f.k }])),
+  )
   await nextTick() // let the new positions arrive before fitting them
   centerView()
 }
@@ -983,6 +1032,17 @@ function removeFromMenu() {
         :disabled="isTimeLayout"
         title="Rearrange the cities as in the Travel time view"
         @click="resetFree"
+      />
+      <UButton
+        v-if="props.view === 'free' && cities.length > 1"
+        label="Tidy up"
+        icon="i-lucide-sparkles"
+        color="neutral"
+        variant="outline"
+        size="sm"
+        :disabled="isTidy"
+        title="Move the cities apart so their names don't overlap"
+        @click="tidyUp"
       />
       <UButton
         v-if="hiddenCount > 0"
