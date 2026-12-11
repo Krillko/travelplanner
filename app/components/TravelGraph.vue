@@ -20,8 +20,9 @@ const props = defineProps<{
   stops: string[]
   /** Drawn legs the route follows, in travel order and direction. */
   routeSegments: { from: string; to: string }[]
-  /** Plan mode: clicks only select (shown with a grab cursor). Dragging works in both modes. */
-  planMode: boolean
+  /** Clicking a city adds it to the route (pointer cursor); otherwise clicks only select (grab
+   *  cursor). Dragging works either way. */
+  adding: boolean
   /** Map: real places on a map. Travel time: line length = driving time. Free: placed by hand. */
   view: View
   /** Positions in the Free view, in layout space, by city id. */
@@ -573,12 +574,12 @@ const nodes = computed(() =>
   }),
 )
 
-// Pointer cursor over clickable cities, grab cursor in plan mode.
+// Pointer cursor over cities while Adding, otherwise a grab cursor.
 function setCursor(e: KonvaEventObject<MouseEvent>, cursor: 'hover' | 'default' | 'grabbing') {
   const stage = e.target.getStage()
   if (!stage) return
   stage.container().style.cursor =
-    cursor === 'hover' ? (props.planMode ? 'grab' : 'pointer') : cursor
+    cursor === 'hover' ? (props.adding ? 'pointer' : 'grab') : cursor
 }
 
 function onDragStart(e: KonvaEventObject<DragEvent>) {

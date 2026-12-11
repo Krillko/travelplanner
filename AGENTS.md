@@ -12,8 +12,8 @@ December 2026).
   browser. `npm run generate` builds the static site for GitHub Pages; there are no server routes
   yet, since Pages can't run them.
 - **Nuxt UI 4** (Tailwind CSS 4) for the UI around the canvas: buttons, the city search
-  (`UInputMenu`), modals, the context menu (`UDropdownMenu`), the Map/Travel time/Free and
-  Add/Plan switches (`UTabs`). Styling is Tailwind classes; no scoped CSS left.
+  (`UInputMenu`), modals, the context menu (`UDropdownMenu`), the Map/Travel time/Free
+  switch (`UTabs`). Styling is Tailwind classes; no scoped CSS left.
   - Light mode only (`ui.colorMode: false`): the canvas colours are made for a light background.
   - No web fonts (`ui.fonts: false`): system fonts, like the canvas.
   - Icons: Lucide, bundled into the client (`icon.clientBundle.scan`), since a static site has
@@ -38,7 +38,7 @@ December 2026).
   longer (e.g. Stockholm–Gothenburg passes Jönköping). Otherwise an exact time-scaled layout is
   impossible and the graph gets cluttered. The time is still used for routes
   (`app/lib/network.ts`).
-- **Selected city** = last clicked city, in either mode. It shows lines to *all* other cities
+- **Selected city** = last clicked city, whether Adding or not. It shows lines to *all* other cities
   (including hidden legs, which are not to scale even in the Travel time view); every other line is dimmed. Clicking empty
   canvas, focusing the city search or adding a city clears the selection.
 - **Travel times** are typical driving times, not live traffic, rounded to 15 min (min 15 min).
@@ -151,14 +151,16 @@ Selector at the top left of the canvas; the chosen view is kept in localStorage.
 - `shown` in `TravelGraph.vue` holds the animated positions and must always have exactly the
   current cities: the render that follows a change reads it before the next animation frame.
 
-## Modes
+## Adding
 
-Called **"add"** and **"plan"** (UI: Add / Plan).
+A single toggle button, **"Adding"**, at the left of the route timeline, **off by default** (not
+saved; replaced the Add / Plan modes). No instruction text in the side panel.
 
-- **add** – clicking a city appends it to the route list (with leg time and total). The route
-  starts empty: the first city clicked is the start.
-- **plan** – clicking only selects.
-- **Both modes**: clicking selects the city, and cities can be dragged (a drag is not a click, so
+- **On** – clicking a city also appends it to the route (with leg time and total). The route
+  starts empty: the first city clicked is the start. Pointer cursor over cities.
+- **Off** – clicking only selects. Grab cursor over cities. The empty route's hint says to turn on
+  Adding.
+- **Either way**: clicking selects the city, and cities can be dragged (a drag is not a click, so
   it never adds a stop). Dragging switches to the Free view (see Views); moved lines are drawn
   normally (not dashed). The time layout is deterministic (seeded shuffle in `app/lib/layout.ts`),
   so the Travel time view looks the same on every load.
@@ -166,14 +168,29 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
 ## Route list
 
 - A **horizontal timeline along the bottom**, full window width (under both the canvas and the
-  side panel): stops left to right with the leg time on the arrow between them, then the total
-  and "Reset route". It scrolls sideways and jumps to the end when a stop is added. Fixed height, so it never resizes
-  (and recenters) the canvas. There is no page header: the vertical space goes to the canvas.
-- The route starts empty; the first city clicked in Add mode is its start. **Every stop can be
+  side panel), **two rows**: the stops left to right with the leg time on the arrow between them
+  (scrolls sideways, jumps to the end when a stop is added); below, "Route", the Adding toggle,
+  the total (with the number of days) and "Reset route". Fixed height, so it never resizes (and
+  recenters) the canvas. There is no page header: the vertical space goes to the canvas.
+- **Days**: a vertical line with a label where each day starts ("Fri 11 Dec" from the start
+  date, otherwise "Day 1", "Day 2"…). Days are filled automatically (`planDays` in
+  `app/lib/days.ts`): legs are added to a day until the next would take it past the preferred
+  daily max; then the night is spent at that stop. So only a single leg longer than the preferred
+  max can make a day too long, and that leg is marked: **yellow with a warning triangle** (over
+  the preferred max) or **red with an error icon** (over the absolute max), with a tooltip.
+  No manual day breaks (yet).
+- The route starts empty; the first city clicked while Adding is its start. **Every stop can be
   removed (×) and drag-reordered** (native HTML drag and drop), the first one too. Times
   recalculate. "Reset route" empties it.
 - The same city twice in a row is merged (no 0 min legs). Revisits further apart are allowed.
 - Any interaction with the list clears the selected city.
+
+## Trip settings
+
+A box in the side panel: start date (optional, native date input), preferred daily driving max
+(default 4 h) and absolute daily driving max (default 8 h), in half hours; preferred can't exceed
+absolute. Kept in localStorage (`app/lib/tripSettings.ts`, `trip-settings:v1`), not in the share
+link.
 
 ## Visual vocabulary
 
@@ -187,7 +204,8 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
   - **Selected city**: orange large ring; its connections orange; everything else dimmed.
   - **Route start** (the route's first stop): square marker and "(start)" in the name. No marker
     when the route is empty.
-- Palette so far: slate (neutral), blue `#2563eb` (route), orange `#ea580c` (selection).
+- Palette so far: slate (neutral), blue `#2563eb` (route), orange `#ea580c` (selection), yellow
+  and red for the daily driving maxes in the timeline (always with an icon).
   Nuxt UI's primary colour is **blue**, not its default green (`app/app.config.ts`), so the UI
   never puts green next to the orange selection.
 - Design is skipped for now: Nuxt UI's defaults, plain and functional. (The IVEO Design System

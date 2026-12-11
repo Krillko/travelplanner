@@ -4,6 +4,9 @@ import TravelGraph from './components/TravelGraph.vue'
 import RouteList, { type RouteRow } from './components/RouteList.vue'
 import CitySearch from './components/CitySearch.vue'
 import EasterEggDialog from './components/EasterEggDialog.vue'
+import TripSettingsPanel from './components/TripSettings.vue'
+import { dayLabel, planDays } from './lib/days'
+import { loadTripSettings, saveTripSettings } from './lib/tripSettings'
 import { easterEggFor, type EasterEgg } from './lib/easterEggs'
 import { cities as demoCities, defaultCityId, legs as demoLegs } from './data/trip'
 import { buildNetwork, legKey } from './lib/network'
@@ -104,23 +107,17 @@ function clearCities() {
   reset()
 }
 
-// --- Mode -------------------------------------------------------------------
-/** add: clicking a city adds it to the route. plan: clicks only select; cities can be dragged. */
-type Mode = 'add' | 'plan'
-const mode = ref<Mode>('add')
-const modeItems = [
-  { label: 'Add', value: 'add' },
-  { label: 'Plan', value: 'plan' },
-] satisfies { label: string; value: Mode }[]
-const setMode = (value: string | number) => (mode.value = value === 'plan' ? 'plan' : 'add')
+// --- Adding -----------------------------------------------------------------
+/** On: clicking a city also adds it to the route. Off: clicks only select. Dragging works either way. */
+const adding = ref(false)
 
-// --- Selection (both modes) -------------------------------------------------
+// --- Selection ----------------------------------------------------------------
 /** Last clicked city. */
 const selectedId = ref<string | null>(null)
 
 function selectCity(id: string) {
   selectedId.value = id
-  if (mode.value === 'add') addStop(id)
+  if (adding.value) addStop(id)
 }
 
 // --- View: Map / Travel time / Free --------------------------------------------
@@ -150,7 +147,7 @@ interface Stop {
 let nextUid = 0
 const makeStop = (cityId: string): Stop => ({ uid: nextUid++, cityId })
 
-/** The route: empty until the first city is clicked in Add mode, which becomes the start. */
+/** The route: empty until the first city is clicked while Adding, which becomes the start. */
 const stops = ref<Stop[]>([])
 const stopIds = computed(() => stops.value.map((s) => s.cityId))
 
@@ -185,13 +182,35 @@ const routeLegs = computed(() =>
   }),
 )
 
-const routeRows = computed<RouteRow[]>(() =>
-  stops.value.map((s, i) => ({
-    uid: s.uid,
-    name: cityName(s.cityId),
-    minutes: i === 0 ? null : routeLegs.value[i - 1]!.minutes,
-  })),
+// --- Trip settings and days -------------------------------------------------------
+const tripSettings = ref(loadTripSettings())
+watch(tripSettings, saveTripSettings, { deep: true })
+
+const dayPlan = computed(() =>
+  planDays(
+    routeLegs.value.map((l) => l.minutes),
+    stops.value.length,
+    tripSettings.value.preferredMaxMinutes,
+    tripSettings.value.absoluteMaxMinutes,
+  ),
 )
+
+const routeRows = computed<RouteRow[]>(() => {
+  const { legDay, legLevel } = dayPlan.value
+  const start = tripSettings.value.startDate
+  return stops.value.map((s, i) => {
+    // A new day starts with the leg into this stop (the night is spent at the previous stop).
+    const day = i === 0 ? 0 : legDay[i - 1]!
+    const newDay = i === 0 || day !== (i === 1 ? 0 : legDay[i - 2]!)
+    return {
+      uid: s.uid,
+      name: cityName(s.cityId),
+      minutes: i === 0 ? null : routeLegs.value[i - 1]!.minutes,
+      level: i === 0 ? 'ok' : legLevel[i - 1]!,
+      dayLabel: newDay ? dayLabel(day, start) : null,
+    }
+  })
+})
 
 const totalMinutes = computed(() => routeLegs.value.reduce((s, l) => s + l.minutes, 0))
 
@@ -321,7 +340,7 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
           :selected-id="selectedId"
           :stops="stopIds"
           :route-segments="routeSegments"
-          :plan-mode="mode === 'plan'"
+          :adding="adding"
           v-model:view="view"
           :free="free"
           @select="selectCity"
@@ -385,20 +404,7 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
           <UAlert v-if="shareError" color="error" variant="subtle" :description="shareError" />
         </section>
 
-        <section class="flex flex-col gap-2 border-b border-default py-4">
-          <UTabs
-            :items="modeItems"
-            :model-value="mode"
-            :content="false"
-            size="sm"
-            aria-label="Mode"
-            @update:model-value="setMode"
-          />
-          <p class="text-sm text-muted">
-            {{ mode === 'add' ? 'Click cities to add them to the route.' : 'Click cities to look around.' }}
-            Dragging a city switches to the Free view.
-          </p>
-        </section>
+        <TripSettingsPanel v-model="tripSettings" class="border-b border-default py-4" />
 
         <p class="mt-auto pt-4 text-xs text-muted [&_a]:underline">
           <template v-if="provider">
@@ -417,6 +423,10 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
         class="col-span-full min-w-0 border-t border-default"
         :rows="routeRows"
         :total-minutes="totalMinutes"
+        :days="dayPlan.days"
+        :preferred-max="tripSettings.preferredMaxMinutes"
+        :absolute-max="tripSettings.absoluteMaxMinutes"
+        v-model:adding="adding"
         @interact="selectedId = null"
         @remove="removeStop"
         @move="moveStop"
