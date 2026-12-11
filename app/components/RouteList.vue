@@ -2,6 +2,7 @@
 import { nextTick, ref, watch } from 'vue'
 import { formatDuration } from '../lib/format'
 import type { LegLevel } from '../lib/days'
+import type { DropdownMenuItem } from '@nuxt/ui'
 
 export interface RouteRow {
   /** Stable id of the stop (the same city can appear more than once). */
@@ -11,8 +12,15 @@ export interface RouteRow {
   minutes: number | null
   /** The leg from the previous stop against the daily driving maxes ('ok' for the start). */
   level: LegLevel
-  /** Set when a new day starts here: with the start, or with the leg into this stop. */
-  dayLabel: string | null
+  /**
+   * Labels of the days that start before the leg into this stop (the start's first day for the
+   * start). All but the last are whole days spent at the previous stop.
+   */
+  daysBefore: string[]
+  /** Last stop only: whole days spent there at the end of the trip. */
+  daysAfter: string[]
+  /** Days the user added at this stop. */
+  extraDays: number
 }
 
 const props = defineProps<{
@@ -36,6 +44,21 @@ const legStyle: Record<LegLevel, { class: string; icon?: string; title?: (p: typ
     title: (p) => `Longer than the absolute daily driving max (${formatDuration(p.absoluteMax)})`,
   },
 }
+/** A whole day spent at a stop: wide enough for its day label. */
+const stayClass = 'flex min-w-24 items-center pt-4 pr-3 pl-3'
+
+function menuItems(index: number, row: RouteRow): DropdownMenuItem[][] {
+  return [
+    [
+      { label: 'Add day', icon: 'i-lucide-plus', onSelect: () => emit('changeDays', index, 1) },
+      ...(row.extraDays > 0
+        ? [{ label: 'Remove day', icon: 'i-lucide-minus', onSelect: () => emit('changeDays', index, -1) }]
+        : []),
+    ],
+    [{ label: 'Remove from route', icon: 'i-lucide-trash-2', onSelect: () => emit('remove', index) }],
+  ]
+}
+
 /** On: clicking a city on the canvas also adds it to the route. */
 const adding = defineModel<boolean>('adding', { required: true })
 
@@ -43,6 +66,8 @@ const emit = defineEmits<{
   /** Any pointer interaction with the list. */
   interact: []
   remove: [index: number]
+  /** "Add day" (+1) or "Remove day" (-1) at a stop. */
+  changeDays: [index: number, delta: number]
   /** Live reorder while dragging (row indices). */
   move: [from: number, to: number]
   /** Drag finished. */
@@ -99,16 +124,22 @@ function onDragEnd() {
         @dragover="onDragOver(i, $event)"
         @drop.prevent
       >
-        <!-- Day break: the night before is spent at the previous stop -->
-        <!-- The label hangs beside the line, so it takes no width in the row -->
-        <div
-          v-if="row.dayLabel"
-          class="relative my-1.5 mr-2 w-px shrink-0 bg-(--ui-border-inverted)"
-          :class="i > 0 && 'ml-2'"
-        >
-          <span class="absolute top-0 left-1.5 text-xs leading-none font-semibold whitespace-nowrap">
-            {{ row.dayLabel }}
-          </span>
+        <!-- Days starting here. A day line's label hangs beside it, taking no width in the row;
+             a whole day spent at the previous stop is a block of its own. -->
+        <div v-if="row.daysBefore.length" class="flex items-stretch" :class="i > 0 && 'ml-2'">
+          <div
+            v-for="(label, d) in row.daysBefore"
+            :key="d"
+            class="relative my-1.5 border-l border-(--ui-border-inverted)"
+            :class="d < row.daysBefore.length - 1 ? stayClass : 'mr-2 w-0'"
+          >
+            <span class="absolute top-0 left-1.5 text-xs leading-none font-semibold whitespace-nowrap">
+              {{ label }}
+            </span>
+            <span v-if="d < row.daysBefore.length - 1" class="flex items-center gap-1 text-xs text-muted">
+              <UIcon name="i-lucide-bed-double" class="size-4" aria-hidden="true" /> Stay
+            </span>
+          </div>
         </div>
         <div class="flex items-center pt-4">
           <!-- The leg from the previous stop -->
@@ -135,16 +166,34 @@ function onDragEnd() {
             <span class="text-muted">{{ i + 1 }}.</span>
             <strong class="max-w-40 truncate font-semibold" :title="row.name">{{ row.name }}</strong>
             <span v-if="row.minutes === null" class="text-sm text-muted">(start)</span>
-            <UButton
-              icon="i-lucide-x"
-              color="neutral"
-              variant="ghost"
-              size="xs"
-              :aria-label="`Remove ${row.name}`"
-              title="Remove"
-              @click="emit('remove', i)"
-            />
+            <span v-if="row.extraDays > 0" class="text-xs text-muted" :title="`${row.extraDays} added`">
+              +{{ row.extraDays }} {{ row.extraDays === 1 ? 'day' : 'days' }}
+            </span>
+            <UDropdownMenu :items="menuItems(i, row)" :content="{ align: 'start' }" :ui="{ content: 'min-w-40' }">
+              <UButton
+                icon="i-lucide-ellipsis-vertical"
+                color="neutral"
+                variant="ghost"
+                size="xs"
+                :aria-label="`Options for ${row.name}`"
+                title="Options"
+              />
+            </UDropdownMenu>
           </div>
+        </div>
+        <!-- Whole days spent at the end of the trip -->
+        <div
+          v-for="(label, d) in row.daysAfter"
+          :key="`after-${d}`"
+          class="relative my-1.5 border-l border-(--ui-border-inverted)"
+          :class="[stayClass, d === 0 && 'ml-2']"
+        >
+          <span class="absolute top-0 left-1.5 text-xs leading-none font-semibold whitespace-nowrap">
+            {{ label }}
+          </span>
+          <span class="flex items-center gap-1 text-xs text-muted">
+            <UIcon name="i-lucide-bed-double" class="size-4" aria-hidden="true" /> Stay
+          </span>
         </div>
       </li>
       <li v-if="rows.length <= 1" class="flex shrink-0 items-center px-3 pt-4 text-sm text-muted">

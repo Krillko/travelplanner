@@ -143,9 +143,11 @@ function moveCity(id: string, position: Point) {
 interface Stop {
   uid: number
   cityId: string
+  /** Days added by the user here ("Add day"): everything after this stop is that much later. */
+  extraDays: number
 }
 let nextUid = 0
-const makeStop = (cityId: string): Stop => ({ uid: nextUid++, cityId })
+const makeStop = (cityId: string): Stop => ({ uid: nextUid++, cityId, extraDays: 0 })
 
 /** The route: empty until the first city is clicked while Adding, which becomes the start. */
 const stops = ref<Stop[]>([])
@@ -156,9 +158,21 @@ function addStop(id: string) {
   stops.value.push(makeStop(id))
 }
 
-/** The same city twice in a row is a 0 min leg: merge it. */
+/** The same city twice in a row is a 0 min leg: merge it (keeping the days added at both). */
 function mergeRepeats() {
-  stops.value = stops.value.filter((s, i, all) => i === 0 || all[i - 1]!.cityId !== s.cityId)
+  const merged: Stop[] = []
+  for (const s of stops.value) {
+    const last = merged.at(-1)
+    if (last?.cityId === s.cityId) last.extraDays += s.extraDays
+    else merged.push(s)
+  }
+  stops.value = merged
+}
+
+/** "Add day" / "Remove day" in a stop's menu in the timeline. */
+function changeDays(index: number, delta: number) {
+  const stop = stops.value[index]
+  if (stop) stop.extraDays = Math.max(0, stop.extraDays + delta)
 }
 
 function removeStop(index: number) {
@@ -189,27 +203,29 @@ watch(tripSettings, saveTripSettings, { deep: true })
 const dayPlan = computed(() =>
   planDays(
     routeLegs.value.map((l) => l.minutes),
-    stops.value.length,
+    stops.value.map((s) => s.extraDays),
     tripSettings.value.preferredMaxMinutes,
     tripSettings.value.absoluteMaxMinutes,
   ),
 )
 
 const routeRows = computed<RouteRow[]>(() => {
-  const { legDay, legLevel } = dayPlan.value
+  const { arrival, departure, legLevel } = dayPlan.value
   const start = tripSettings.value.startDate
-  return stops.value.map((s, i) => {
-    // A new day starts with the leg into this stop (the night is spent at the previous stop).
-    const day = i === 0 ? 0 : legDay[i - 1]!
-    const newDay = i === 0 || day !== (i === 1 ? 0 : legDay[i - 2]!)
-    return {
-      uid: s.uid,
-      name: cityName(s.cityId),
-      minutes: i === 0 ? null : routeLegs.value[i - 1]!.minutes,
-      level: i === 0 ? 'ok' : legLevel[i - 1]!,
-      dayLabel: newDay ? dayLabel(day, start) : null,
-    }
-  })
+  /** Labels of the days after `from` up to and including `to`. */
+  const labels = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, k) => dayLabel(from + 1 + k, start))
+  const last = stops.value.length - 1
+  return stops.value.map((s, i) => ({
+    uid: s.uid,
+    name: cityName(s.cityId),
+    minutes: i === 0 ? null : routeLegs.value[i - 1]!.minutes,
+    level: i === 0 ? 'ok' : legLevel[i - 1]!,
+    // The days that start between the previous stop and the leg into this one.
+    daysBefore: i === 0 ? [dayLabel(0, start)] : labels(arrival[i - 1]!, departure[i - 1]!),
+    daysAfter: i === last ? labels(arrival[i]!, departure[i]!) : [],
+    extraDays: s.extraDays,
+  }))
 })
 
 const totalMinutes = computed(() => routeLegs.value.reduce((s, l) => s + l.minutes, 0))
@@ -429,6 +445,7 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
         v-model:adding="adding"
         @interact="selectedId = null"
         @remove="removeStop"
+        @change-days="changeDays"
         @move="moveStop"
         @dropped="mergeRepeats"
         @reset="reset"

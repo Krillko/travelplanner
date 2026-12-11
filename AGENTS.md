@@ -182,10 +182,16 @@ saved; replaced the Add / Plan modes). No instruction text in the side panel.
   daily max; then the night is spent at that stop. So only a single leg longer than the preferred
   max can make a day too long, and that leg is marked: **yellow with a warning triangle** (over
   the preferred max) or **red with an error icon** (over the absolute max), with a tooltip.
-  No manual day breaks (yet).
+- **Each stop has an options menu (⋮)**: "Add day", "Remove day" (only when days were added
+  there) and "Remove from route". Each "Add day" pushes everything after the stop one day later,
+  so the trip always gets one day longer: one added day is a night there (the next leg moves to
+  the next day), two add a whole day there as well, shown as a "Stay" block in the timeline. At
+  the last stop, added days are stays at the end. The card shows "+N days". Added days move
+  with the stop when it's dragged, and add up when two stops merge. They're not in the share
+  link.
 - The route starts empty; the first city clicked while Adding is its start. **Every stop can be
-  removed (×) and drag-reordered** (native HTML drag and drop), the first one too. Times
-  recalculate. "Reset route" empties it.
+  removed (options menu) and drag-reordered** (native HTML drag and drop), the first one too.
+  Times recalculate. "Reset route" empties it.
 - The same city twice in a row is merged (no 0 min legs). Revisits further apart are allowed.
 - Any interaction with the list clears the selected city.
 
