@@ -6,8 +6,8 @@ import { toTripSettings, type TripSettings } from './tripSettings'
  * base64url-encoded JSON. The fragment never reaches the server.
  *
  * Carries the cities, the Free arrangement, the view, the route (with the days added and the
- * dates locked at each stop), the trip settings and the cached travel times between those cities (so opening the link
- * needs no API calls).
+ * dates locked at each stop), the trip settings, the hidden connections and the cached travel
+ * times between those cities (so opening the link needs no API calls).
  *
  * A stopgap for the prototype: the format and length don't matter, a real version would store
  * trips on a server.
@@ -24,6 +24,8 @@ export interface SharedData {
   routeLocks: (string | null)[]
   /** Null for links copied before the settings were shared: the visitor's own are kept. */
   settings: TripSettings | null
+  /** Hidden connections (legKey()s); null for links copied before they were shared. */
+  hidden: string[] | null
   /** Travel time cache entries, keyed like TravelTimeCache. */
   times: Record<string, number>
 }
@@ -112,6 +114,13 @@ function validate(raw: unknown): SharedData {
   // Optional: links copied before the trip settings were shared don't have them.
   const settings = isRecord(raw.settings) ? toTripSettings(raw.settings) : null
 
+  // Optional too. Only connections between the link's cities.
+  const hidden = Array.isArray(raw.hidden)
+    ? raw.hidden.filter(
+        (k): k is string => typeof k === 'string' && k.split('|').length === 2 && k.split('|').every((id) => ids.has(id)),
+      )
+    : null
+
   const views: readonly View[] = ['map', 'time', 'free']
   const view = views.find((v) => v === raw.view) ?? 'map'
 
@@ -121,5 +130,5 @@ function validate(raw: unknown): SharedData {
       if (isNumber(minutes) && minutes > 0) times[key] = minutes
     }
   }
-  return { cities, free, view, route, routeDays, routeLocks, settings, times }
+  return { cities, free, view, route, routeDays, routeLocks, settings, hidden, times }
 }

@@ -12,7 +12,16 @@ import { cities as demoCities, defaultCityId, legs as demoLegs } from './data/tr
 import { buildNetwork, legKey } from './lib/network'
 import { createOrsProvider } from './lib/providers/ors'
 import { TravelTimeCache } from './lib/travelTimes'
-import { loadCities, loadFree, loadView, saveCities, saveFree, saveView } from './lib/cityStore'
+import {
+  loadCities,
+  loadFree,
+  loadHiddenLegs,
+  loadView,
+  saveCities,
+  saveFree,
+  saveHiddenLegs,
+  saveView,
+} from './lib/cityStore'
 import { hasSharedData, readSharedData, shareUrl, type SharedData } from './lib/shareLink'
 import type { City, Point, View } from './types'
 
@@ -103,6 +112,7 @@ function clearCities() {
   cities.value = []
   selectedId.value = null
   free.value = new Map()
+  hiddenLegs.value = new Set()
   if (view.value === 'free') view.value = 'map'
   reset()
 }
@@ -263,6 +273,31 @@ const routeSegments = computed(() =>
   }),
 )
 
+// --- Hidden connections ("Hide this connection" on a line's time label) ------------
+/** Persisted in localStorage, as legKey()s. */
+const hiddenLegs = ref(loadHiddenLegs())
+watch(hiddenLegs, saveHiddenLegs, { deep: true })
+
+/**
+ * The lines to draw: the network's, minus the hidden ones. A line the route runs along stays,
+ * so the trip is never cut; the time labels' menu says it can't be hidden.
+ */
+const shownLegs = computed(() => {
+  const onRoute = new Set(routeSegments.value.map((s) => legKey(s.from, s.to)))
+  return network.value.drawnLegs.filter((l) => {
+    const key = legKey(l.from, l.to)
+    return !hiddenLegs.value.has(key) || onRoute.has(key)
+  })
+})
+
+/** Hidden connections that would otherwise be drawn: "Show all connections" shows while any. */
+const hiddenShownCount = computed(() => network.value.drawnLegs.length - shownLegs.value.length)
+
+function setLegHidden(key: string, hidden: boolean) {
+  if (hidden) hiddenLegs.value.add(key)
+  else hiddenLegs.value.delete(key)
+}
+
 // --- Sharing: "Copy link with data" and opening such a link ----------------------
 const copyState = ref<'idle' | 'copied' | 'failed'>('idle')
 /** Shown when the clipboard can't be used, so the link can be copied by hand. */
@@ -278,6 +313,7 @@ async function copyLink() {
     routeDays: stops.value.map((s) => s.extraDays),
     routeLocks: stops.value.map((s) => s.lockedDate),
     settings: tripSettings.value,
+    hidden: [...hiddenLegs.value].filter((k) => k.split('|').every((id) => cities.value.some((c) => c.id === id))),
     times: cache.entries(cities.value),
   })
   try {
@@ -309,6 +345,7 @@ function applyShared(data: SharedData) {
     lockedDate: data.routeLocks[i] ?? null,
   }))
   if (data.settings) tripSettings.value = { ...data.settings }
+  if (data.hidden) hiddenLegs.value = new Set(data.hidden)
   mergeRepeats() // in case the check of the link's data dropped a stop in between
   void fetchMissingTimes()
 }
@@ -325,7 +362,13 @@ function wouldReplace(data: SharedData): boolean {
     ids(cities.value) !== ids(data.cities) && !cities.value.every((c) => c.id === defaultCityId)
   const freeLost = free.value.size > 0 && JSON.stringify(Object.fromEntries(free.value)) !== JSON.stringify(data.free)
   const routeLost = route.length > 0 && route.join('|') !== sharedRoute.join('|')
-  return citiesLost || freeLost || routeLost || settingsLost(data)
+  return citiesLost || freeLost || routeLost || settingsLost(data) || hiddenLost(data)
+}
+
+/** The link hides other connections, and the user has hidden some. */
+function hiddenLost(data: SharedData): boolean {
+  const sorted = (keys: Iterable<string>) => [...keys].sort().join(',')
+  return data.hidden !== null && hiddenLegs.value.size > 0 && sorted(hiddenLegs.value) !== sorted(data.hidden)
 }
 
 /** The link has other trip settings, and the user's aren't just the defaults. */
@@ -345,6 +388,7 @@ const replacedText = computed(() => {
     ...(stops.value.length > 0 ? ['your route'] : []),
     ...(free.value.size > 0 ? ['your Free arrangement'] : []),
     ...(incoming.value && settingsLost(incoming.value) ? ['your trip settings'] : []),
+    ...(incoming.value && hiddenLost(incoming.value) ? ['your hidden connections'] : []),
   ]
   return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
 })
@@ -404,7 +448,7 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
       <main class="relative min-h-0 bg-muted">
         <TravelGraph
           :cities="cities"
-          :legs="network.drawnLegs"
+          :legs="shownLegs"
           :all-legs="legs"
           :selected-id="selectedId"
           :stops="stopIds"
@@ -417,6 +461,11 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
           @move="moveCity"
           @freeze="freeze"
           @remove="removeCity"
+          :hidden-legs="hiddenLegs"
+          :hidden-count="hiddenShownCount"
+          @hide-leg="setLegHidden($event, true)"
+          @show-leg="setLegHidden($event, false)"
+          @show-all-legs="hiddenLegs = new Set()"
         />
       </main>
 

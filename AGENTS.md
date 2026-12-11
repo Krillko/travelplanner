@@ -42,6 +42,14 @@ December 2026).
   longer (e.g. Stockholm–Gothenburg passes Jönköping). Otherwise an exact time-scaled layout is
   impossible and the graph gets cluttered. The time is still used for routes
   (`app/lib/network.ts`).
+- **The user can hide connections too**: clicking a line's time label opens a menu at the
+  pointer with "Hide this connection". A hidden connection acts like one that isn't drawn: it
+  shows with a selected city (its menu then says "Show this connection"), its time is still
+  used, and the Travel time layout no longer includes it. A line the route runs along can't be
+  hidden (the menu says so), and a never-drawn one says "Not drawn: passes another city".
+  **"Show all connections"** (next to Center) shows while any drawn line is hidden. Kept in
+  localStorage (`hidden-legs:v1`, legKey()s) and in the share link; "Clear all cities" clears
+  them.
 - **Selected city** = last clicked city, whether Adding or not. It shows lines to *all* other cities
   (including hidden legs, which are not to scale even in the Travel time view); every other line is dimmed. Clicking empty
   canvas, focusing the city search or adding a city clears the selection.
@@ -70,8 +78,8 @@ December 2026).
   Stockholm in the list (`defaultCityId` in `app/data/trip.ts`). The list is kept in localStorage
   with no expiry (`app/lib/cityStore.ts`, `cities:v2`; v1 didn't store Stockholm, so it's added
   when moving a v1 list over).
-- "Clear all cities" empties the list (and the route, Free arrangement and selection); the canvas
-  then shows a hint. Cached travel times are kept, so re-adding a city costs no API calls.
+- "Clear all cities" empties the list (and the route, Free arrangement, hidden connections and
+  selection); the canvas then shows a hint. Cached travel times are kept, so re-adding a city costs no API calls.
 - "Test populate" adds the prototype cities from `app/data/trip.ts`.
 - Right-click a city on the canvas for its context menu (for now only "Remove"). Removing a city
   also removes it from the route. Right-click never selects or adds.
@@ -97,15 +105,15 @@ December 2026).
 - **A stopgap for the prototype.** Don't spend effort on the link's format or length; a real
   version would store trips on a server.
 - **"Copy link with data"** puts the cities, the Free arrangement, the view, the route (with the
-  days added and the dates locked at each stop), the trip settings and the cached travel times between those cities
-  in the URL fragment (`#data=…`, deflated JSON,
+  days added and the dates locked at each stop), the trip settings, the hidden connections and
+  the cached travel times between those cities in the URL fragment (`#data=…`, deflated JSON,
   base64url; `app/lib/shareLink.ts`). The fragment never reaches a server.
 - The route arrives with the link but, like any route, isn't saved locally: a reload loses it.
 - Opening a link only asks ("Replace mine" / "Keep mine") when the visitor would lose something:
   other cities (not just the default Stockholm), a different Free arrangement, a different
-  non-empty route (added days and locks count), or different trip settings that aren't just the defaults.
-  Otherwise it loads directly. The shared travel times are kept either way, so
-  opening a link costs no API calls.
+  non-empty route (added days and locks count), different trip settings that aren't just the
+  defaults, or other hidden connections when some are hidden. Otherwise it loads directly. The
+  shared travel times are kept either way, so opening a link costs no API calls.
 - A link pasted into an open tab works too (`hashchange`). The `#data=…` is removed from the
   address bar once handled, so a reload doesn't load it again. That goes **through Nuxt's
   router**: it handles every URL change asynchronously and writes the URL back, hash included,

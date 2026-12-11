@@ -61,3 +61,19 @@ export function loadView(): View {
 export function saveView(view: View) {
   localStorage.setItem(VIEW_KEY, view)
 }
+
+/** Connections the user hid on the canvas ("Hide this connection"), as legKey()s. No expiry. */
+const HIDDEN_KEY = 'travelplanner:hidden-legs:v1'
+
+export function loadHiddenLegs(): Set<string> {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]')
+    return new Set(Array.isArray(data) ? data.filter((k): k is string => typeof k === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+export function saveHiddenLegs(keys: Set<string>) {
+  localStorage.setItem(HIDDEN_KEY, JSON.stringify([...keys]))
+}

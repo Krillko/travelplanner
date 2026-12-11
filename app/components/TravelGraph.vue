@@ -27,6 +27,10 @@ const props = defineProps<{
   view: View
   /** Positions in the Free view, in layout space, by city id. */
   free: Map<string, Point>
+  /** Connections the user hid (legKey()s): not in `legs`, but shown with a selected city. */
+  hiddenLegs: Set<string>
+  /** Hidden connections that would otherwise be drawn; "Show all connections" shows while any. */
+  hiddenCount: number
 }>()
 
 const emit = defineEmits<{
@@ -39,6 +43,11 @@ const emit = defineEmits<{
   'update:view': [view: View]
   /** Switch to the Free view, starting from these positions (the view the user was in). */
   freeze: [positions: Map<string, Point>]
+  /** "Hide this connection" / "Show this connection" in a time label's menu (a legKey()). */
+  hideLeg: [key: string]
+  showLeg: [key: string]
+  /** "Show all connections" next to Center. */
+  showAllLegs: []
 }>()
 
 const DIMMED_OPACITY = 0.15
@@ -503,6 +512,8 @@ const edges = computed(() => {
       return {
         key,
         from: leg.from,
+        to: leg.to,
+        drawn: drawnKeys.has(key),
         points: [a.x, a.y, b.x, b.y],
         mid: { x: a.x + ux * labelD, y: a.y + uy * labelD },
         labelD,
@@ -686,11 +697,14 @@ function onStageClick(e: KonvaEventObject<MouseEvent>) {
   if (isLeftClick(e) && e.target === e.target.getStage()) emit('deselect')
 }
 
-// --- Context menu (right click on a city) -----------------------------------
+// --- Menus: right click on a city, click on a line's time label -------------------
 // A dropdown menu opened at the pointer: its trigger is an invisible point placed there. It closes
 // itself on Esc, a click elsewhere or a pick; panning, zooming and dragging close it too.
+type MenuTarget =
+  | { kind: 'city'; cityId: string }
+  | { kind: 'leg'; key: string; drawn: boolean; onRoute: boolean; name: string }
 /** x, y: the pointer, relative to the canvas. */
-const menu = ref<{ cityId: string; x: number; y: number } | null>(null)
+const menu = ref<(MenuTarget & { x: number; y: number }) | null>(null)
 
 const menuOpen = computed({
   get: () => menu.value !== null,
@@ -699,12 +713,59 @@ const menuOpen = computed({
   },
 })
 
-const menuItems = [{ label: 'Remove', icon: 'i-lucide-trash-2', onSelect: removeFromMenu }]
+const menuItems = computed(() => {
+  const m = menu.value
+  if (!m) return []
+  if (m.kind === 'city') return [{ label: 'Remove', icon: 'i-lucide-trash-2', onSelect: removeFromMenu }]
+  const head = { type: 'label' as const, label: m.name }
+  if (m.onRoute) return [head, { label: 'On the route: can’t be hidden', icon: 'i-lucide-eye-off', disabled: true }]
+  if (props.hiddenLegs.has(m.key)) {
+    return [head, { label: 'Show this connection', icon: 'i-lucide-eye', onSelect: () => emit('showLeg', m.key) }]
+  }
+  if (!m.drawn) {
+    // Shown only because a city is selected: it passes another city, so it's never drawn.
+    return [head, { label: 'Not drawn: passes another city', icon: 'i-lucide-eye-off', disabled: true }]
+  }
+  return [head, { label: 'Hide this connection', icon: 'i-lucide-eye-off', onSelect: () => emit('hideLeg', m.key) }]
+})
 
 function openMenu(cityId: string, e: KonvaEventObject<MouseEvent>) {
   e.evt.preventDefault() // no browser menu
   const pos = e.target.getStage()?.getPointerPosition()
-  if (pos) menu.value = { cityId, ...pos }
+  if (pos) menu.value = { kind: 'city', cityId, ...pos }
+}
+
+function openLegMenu(
+  edge: { key: string; from: string; to: string; drawn: boolean; onRoute: boolean },
+  e: KonvaEventObject<MouseEvent>,
+) {
+  if (!isLeftClick(e)) return
+  e.cancelBubble = true // not a click on the stage
+  const pos = e.target.getStage()?.getPointerPosition()
+  const name = (id: string) => cityById.value.get(id)?.name ?? id
+  if (pos) {
+    menu.value = {
+      kind: 'leg',
+      key: edge.key,
+      drawn: edge.drawn,
+      onRoute: edge.onRoute,
+      name: `${name(edge.from)} – ${name(edge.to)}`,
+      ...pos,
+    }
+  }
+}
+
+/** Hovering a time label highlights its line, with a pointer: it opens a menu. */
+function onLabelEnter(key: string, e: KonvaEventObject<MouseEvent>) {
+  hovered.value = key
+  const stage = e.target.getStage()
+  if (stage) stage.container().style.cursor = 'pointer'
+}
+
+function onLabelLeave(e: KonvaEventObject<MouseEvent>) {
+  hovered.value = null
+  const stage = e.target.getStage()
+  if (stage) stage.container().style.cursor = 'default'
 }
 
 function closeMenu() {
@@ -712,7 +773,7 @@ function closeMenu() {
 }
 
 function removeFromMenu() {
-  if (menu.value) emit('remove', menu.value.cityId)
+  if (menu.value?.kind === 'city') emit('remove', menu.value.cityId)
   closeMenu()
 }
 </script>
@@ -792,6 +853,7 @@ function removeFromMenu() {
         />
 
         <!-- Leg labels -->
+        <!-- Clicking a time label opens the connection's menu -->
         <v-group
           v-for="e in edges"
           :key="`${e.key}-label`"
@@ -800,8 +862,11 @@ function removeFromMenu() {
             y: e.mid.y,
             rotation: e.angle,
             opacity: e.dimmed ? DIMMED_OPACITY : 1,
-            listening: false,
           }"
+          @click="openLegMenu(e, $event)"
+          @tap="openLegMenu(e, $event)"
+          @mouseenter="onLabelEnter(e.key, $event)"
+          @mouseleave="onLabelLeave($event)"
         >
           <v-rect
             :config="{
@@ -918,6 +983,16 @@ function removeFromMenu() {
         :disabled="isTimeLayout"
         title="Rearrange the cities as in the Travel time view"
         @click="resetFree"
+      />
+      <UButton
+        v-if="hiddenCount > 0"
+        label="Show all connections"
+        icon="i-lucide-eye"
+        color="neutral"
+        variant="outline"
+        size="sm"
+        :title="`${hiddenCount} hidden ${hiddenCount === 1 ? 'connection' : 'connections'}`"
+        @click="emit('showAllLegs')"
       />
     </div>
 
