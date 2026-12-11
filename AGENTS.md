@@ -143,9 +143,11 @@ Selector at the top left of the canvas; the chosen view is kept in localStorage.
   apart so dots and names don't overlap (`app/lib/declutter.ts`). Names keep their pixel size,
   so it works in screen px at the fitted zoom: each city gets a box with room for its name on
   any side, overlapping boxes are pushed apart (each pair along the axis needing the least
-  movement) within the area Center fits, then it recenters. Greyed out when nothing overlaps.
-  It doesn't steer lines or time labels away from names. Best effort for the current window
-  size.
+  movement) within the area Center fits, then it recenters. It also keeps lines clear: a dot
+  closer than 36 px to a drawn line it isn't on is pushed off it sideways, and two lines from
+  the same city at under 10° get their far ends turned apart. Greyed out when none of that is
+  needed. Crossings between unrelated lines, and lines or time labels over names, aren't
+  avoided. Best effort for the current window size.
 - **Border crossings** (Travel time and Free only; the Map shows the borders): a short line across
   each drawn line, with tiny ISO country codes on each side (`SE │ NO`). Time labels move aside so
   they never cover one. Positions come from the **straight line between the two cities** (not the

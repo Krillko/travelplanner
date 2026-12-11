@@ -6,7 +6,7 @@ import { geoProjection, layoutByTravelTime } from '../lib/layout'
 import { formatDuration } from '../lib/format'
 import { legKey } from '../lib/network'
 import { borderCrossings } from '../lib/worldMap'
-import { declutter, hasOverlap, type Footprint } from '../lib/declutter'
+import { declutter, isCluttered, type Edge, type Footprint } from '../lib/declutter'
 import MapBackground from './MapBackground.vue'
 
 const props = defineProps<{
@@ -334,7 +334,8 @@ async function resetFree() {
   centerView()
 }
 
-// --- Free view's "Tidy up": move cities apart so dots and names don't overlap --------------------
+// --- Free view's "Tidy up": move cities apart so dots and names don't overlap, dots keep off ------
+// lines, and lines from one city don't lie on top of each other.
 // Names keep their pixel size at any zoom, so this works in screen px at the fitted zoom, and keeps
 // the cities inside the area Center fits: after re-centring it looks as computed.
 const NAME_FONT = `600 16px ${LABEL_FONT_FAMILY}`
@@ -364,16 +365,26 @@ function footprints() {
     const text = id === props.stops[0] ? `${name} (start)` : name
     return { x: p.x * f.k + f.tx, y: p.y * f.k + f.ty, halfW: CITY_GAP + nameWidth(text), halfH: CITY_HALF_H }
   })
+  // The drawn lines, so dots keep off lines and lines from one city don't lie on top of each other.
+  const index = new Map(ids.map((id, i) => [id, i]))
+  const edges: Edge[] = props.legs.flatMap((l) => {
+    const a = index.get(l.from)
+    const b = index.get(l.to)
+    return a === undefined || b === undefined ? [] : [[a, b] as const]
+  })
   const { width, height } = size.value
-  return { ids, items, f, box: { x0: PADDING_X, y0: PADDING_Y, x1: width - PADDING_X, y1: height - PADDING_Y } }
+  return { ids, items, edges, f, box: { x0: PADDING_X, y0: PADDING_Y, x1: width - PADDING_X, y1: height - PADDING_Y } }
 }
 
-/** Greyed out when nothing overlaps. */
-const isTidy = computed(() => !hasOverlap(footprints().items))
+/** Greyed out when nothing is cluttered. */
+const isTidy = computed(() => {
+  const { items, edges } = footprints()
+  return !isCluttered(items, edges)
+})
 
 async function tidyUp() {
-  const { ids, items, f, box } = footprints()
-  const moved = declutter(items, box)
+  const { ids, items, edges, f, box } = footprints()
+  const moved = declutter(items, edges, box)
   emit(
     'freeze',
     new Map(ids.map((id, i) => [id, { x: (moved[i]!.x - f.tx) / f.k, y: (moved[i]!.y - f.ty) / f.k }])),
