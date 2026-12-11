@@ -141,12 +141,6 @@ function moveCity(id: string, position: Point) {
   free.value.set(id, position)
 }
 
-const viewHint: Record<View, string> = {
-  map: 'Cities at their real places. Lines show driving time but are not to scale.',
-  time: 'Line length is driving time, not distance.',
-  free: 'Your own arrangement: drag cities anywhere.',
-}
-
 // --- Route ------------------------------------------------------------------
 /** A stop has its own id, since the same city can be visited more than once. */
 interface Stop {
@@ -318,12 +312,7 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
 
 <template>
   <UApp>
-    <div class="grid h-dvh grid-cols-[1fr_300px] grid-rows-[auto_1fr]">
-      <header class="col-span-full border-b border-default px-6 pt-4 pb-3">
-        <h1 class="text-xl font-semibold">Road trip planner</h1>
-        <p class="mt-0.5 text-sm text-muted">{{ viewHint[view] }} Click a city to see all its connections.</p>
-      </header>
-
+    <div class="grid h-dvh grid-cols-[1fr_300px] grid-rows-[minmax(0,1fr)_auto]">
       <main class="relative min-h-0 bg-muted">
         <TravelGraph
           :cities="cities"
@@ -343,7 +332,7 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
         />
       </main>
 
-      <aside class="flex flex-col overflow-y-auto border-l border-default px-5 py-4">
+      <aside class="flex min-h-0 flex-col overflow-y-auto border-l border-default px-5 py-4">
         <section class="flex flex-col gap-3 border-b border-default pb-4">
           <CitySearch :provider="provider" @pick="addCity" @focusin="selectedId = null" />
           <p class="text-sm text-muted">
@@ -411,17 +400,6 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
           </p>
         </section>
 
-        <RouteList
-          class="py-4"
-          :rows="routeRows"
-          :total-minutes="totalMinutes"
-          @interact="selectedId = null"
-          @remove="removeStop"
-          @move="moveStop"
-          @dropped="mergeRepeats"
-          @reset="reset"
-        />
-
         <p class="mt-auto pt-4 text-xs text-muted [&_a]:underline">
           <template v-if="provider">
             Travel times and search ©
@@ -434,6 +412,17 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
           <a href="https://github.com/Krillko/travelplanner" target="_blank" rel="noopener">Source</a> (MIT).
         </p>
       </aside>
+
+      <RouteList
+        class="col-span-full min-w-0 border-t border-default"
+        :rows="routeRows"
+        :total-minutes="totalMinutes"
+        @interact="selectedId = null"
+        @remove="removeStop"
+        @move="moveStop"
+        @dropped="mergeRepeats"
+        @reset="reset"
+      />
     </div>
 
     <EasterEggDialog :egg="egg" @close="egg = null" />

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { formatDuration } from '../lib/format'
 
 export interface RouteRow {
@@ -10,7 +10,7 @@ export interface RouteRow {
   minutes: number | null
 }
 
-defineProps<{ rows: RouteRow[]; totalMinutes: number }>()
+const props = defineProps<{ rows: RouteRow[]; totalMinutes: number }>()
 
 const emit = defineEmits<{
   /** Any pointer interaction with the list. */
@@ -22,6 +22,18 @@ const emit = defineEmits<{
   dropped: []
   reset: []
 }>()
+
+// A new stop is added at the end: scroll it into view.
+const listEl = ref<HTMLOListElement | null>(null)
+watch(
+  () => props.rows.length,
+  async (n, old) => {
+    if (n <= old) return
+    await nextTick()
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    listEl.value?.scrollTo({ left: listEl.value.scrollWidth, behavior: reduce ? 'instant' : 'smooth' })
+  },
+)
 
 // --- Drag reorder (native HTML drag and drop) --------------------------------
 const dragIndex = ref<number | null>(null)
@@ -50,42 +62,58 @@ function onDragEnd() {
 </script>
 
 <template>
-  <div @pointerdown="emit('interact')">
-    <h2 class="mb-2 font-semibold">Route</h2>
-    <ol>
+  <!-- Fixed height: a growing bar would resize the canvas, which recenters it. -->
+  <div class="flex h-16 items-center gap-4 bg-default px-4" @pointerdown="emit('interact')">
+    <h2 class="shrink-0 font-semibold">Route</h2>
+
+    <ol ref="listEl" class="flex min-w-0 flex-1 items-center overflow-x-auto py-1">
       <li
         v-for="(row, i) in rows"
         :key="row.uid"
-        draggable="true"
-        class="grid cursor-grab grid-cols-[12px_20px_1fr_auto_24px] items-center gap-1.5 py-1"
-        :class="{ 'opacity-40': dragIndex === i }"
-        @dragstart="onDragStart(i, $event)"
+        class="flex shrink-0 items-center"
         @dragover="onDragOver(i, $event)"
         @drop.prevent
-        @dragend="onDragEnd"
       >
-        <UIcon name="i-lucide-grip-vertical" class="text-dimmed" aria-hidden="true" />
-        <span class="text-muted">{{ i + 1 }}.</span>
-        <strong class="truncate font-semibold">{{ row.name }}</strong>
-        <span class="whitespace-nowrap text-muted">{{ row.minutes === null ? 'start' : formatDuration(row.minutes) }}</span>
-        <UButton
-          icon="i-lucide-x"
-          color="neutral"
-          variant="ghost"
-          size="xs"
-          :aria-label="`Remove ${row.name}`"
-          title="Remove"
-          @click="emit('remove', i)"
-        />
+        <!-- The leg from the previous stop -->
+        <span
+          v-if="row.minutes !== null"
+          class="flex flex-col items-center px-2 text-xs whitespace-nowrap text-muted"
+        >
+          {{ formatDuration(row.minutes) }}
+          <UIcon name="i-lucide-move-right" class="size-5 text-dimmed" aria-hidden="true" />
+        </span>
+        <div
+          draggable="true"
+          class="flex cursor-grab items-center gap-1 rounded-md border border-default bg-default py-0.5 pr-0.5 pl-1.5"
+          :class="{ 'opacity-40': dragIndex === i }"
+          @dragstart="onDragStart(i, $event)"
+          @dragend="onDragEnd"
+        >
+          <UIcon name="i-lucide-grip-vertical" class="text-dimmed" aria-hidden="true" />
+          <span class="text-muted">{{ i + 1 }}.</span>
+          <strong class="max-w-40 truncate font-semibold" :title="row.name">{{ row.name }}</strong>
+          <span v-if="row.minutes === null" class="text-sm text-muted">(start)</span>
+          <UButton
+            icon="i-lucide-x"
+            color="neutral"
+            variant="ghost"
+            size="xs"
+            :aria-label="`Remove ${row.name}`"
+            title="Remove"
+            @click="emit('remove', i)"
+          />
+        </div>
+      </li>
+      <li v-if="rows.length <= 1" class="shrink-0 px-3 text-sm text-muted">
+        {{ rows.length === 0 ? 'Click a city to start the route.' : 'Click a city to add the next stop.' }}
       </li>
     </ol>
-    <p v-if="rows.length === 0" class="text-sm text-muted">Click a city to start the route.</p>
-    <p v-else-if="rows.length === 1" class="mt-1 text-sm text-muted">Click a city to add the next stop.</p>
-    <p class="mt-3 border-t border-default pt-2">
+
+    <p class="shrink-0 whitespace-nowrap">
       Total: <strong>{{ formatDuration(totalMinutes) }}</strong>
     </p>
     <UButton
-      class="mt-3"
+      class="shrink-0"
       label="Reset route"
       color="neutral"
       variant="outline"

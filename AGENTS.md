@@ -165,6 +165,10 @@ Called **"add"** and **"plan"** (UI: Add / Plan).
 
 ## Route list
 
+- A **horizontal timeline along the bottom**, full window width (under both the canvas and the
+  side panel): stops left to right with the leg time on the arrow between them, then the total
+  and "Reset route". It scrolls sideways and jumps to the end when a stop is added. Fixed height, so it never resizes
+  (and recenters) the canvas. There is no page header: the vertical space goes to the canvas.
 - The route starts empty; the first city clicked in Add mode is its start. **Every stop can be
   removed (×) and drag-reordered** (native HTML drag and drop), the first one too. Times
   recalculate. "Reset route" empties it.
