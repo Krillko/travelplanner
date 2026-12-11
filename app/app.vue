@@ -6,14 +6,14 @@ import CitySearch from './components/CitySearch.vue'
 import EasterEggDialog from './components/EasterEggDialog.vue'
 import TripSettingsPanel from './components/TripSettings.vue'
 import { dayLabel, planDays } from './lib/days'
-import { loadTripSettings, saveTripSettings } from './lib/tripSettings'
+import { defaultTripSettings, loadTripSettings, sameTripSettings, saveTripSettings } from './lib/tripSettings'
 import { easterEggFor, type EasterEgg } from './lib/easterEggs'
 import { cities as demoCities, defaultCityId, legs as demoLegs } from './data/trip'
 import { buildNetwork, legKey } from './lib/network'
 import { createOrsProvider } from './lib/providers/ors'
 import { TravelTimeCache } from './lib/travelTimes'
 import { loadCities, loadFree, loadView, saveCities, saveFree, saveView } from './lib/cityStore'
-import { clearSharedData, hasSharedData, readSharedData, shareUrl, type SharedData } from './lib/shareLink'
+import { hasSharedData, readSharedData, shareUrl, type SharedData } from './lib/shareLink'
 import type { City, Point, View } from './types'
 
 // --- Cities and travel times ------------------------------------------------
@@ -250,6 +250,8 @@ async function copyLink() {
     free: Object.fromEntries(free.value),
     view: view.value,
     route: stops.value.map((s) => s.cityId),
+    routeDays: stops.value.map((s) => s.extraDays),
+    settings: tripSettings.value,
     times: cache.entries(cities.value),
   })
   try {
@@ -275,7 +277,8 @@ function applyShared(data: SharedData) {
   free.value = new Map(Object.entries(data.free))
   view.value = data.view
   selectedId.value = null
-  stops.value = data.route.map(makeStop)
+  stops.value = data.route.map((id, i) => ({ ...makeStop(id), extraDays: data.routeDays[i] ?? 0 }))
+  if (data.settings) tripSettings.value = { ...data.settings }
   mergeRepeats() // in case the check of the link's data dropped a stop in between
   void fetchMissingTimes()
 }
@@ -286,12 +289,22 @@ function applyShared(data: SharedData) {
  */
 function wouldReplace(data: SharedData): boolean {
   const ids = (list: City[]) => list.map((c) => c.id).join('|')
-  const route = stops.value.map((s) => s.cityId)
+  const route = stops.value.map((s) => `${s.cityId}+${s.extraDays}`)
+  const sharedRoute = data.route.map((id, i) => `${id}+${data.routeDays[i] ?? 0}`)
   const citiesLost =
     ids(cities.value) !== ids(data.cities) && !cities.value.every((c) => c.id === defaultCityId)
   const freeLost = free.value.size > 0 && JSON.stringify(Object.fromEntries(free.value)) !== JSON.stringify(data.free)
-  const routeLost = route.length > 0 && route.join('|') !== data.route.join('|')
-  return citiesLost || freeLost || routeLost
+  const routeLost = route.length > 0 && route.join('|') !== sharedRoute.join('|')
+  return citiesLost || freeLost || routeLost || settingsLost(data)
+}
+
+/** The link has other trip settings, and the user's aren't just the defaults. */
+function settingsLost(data: SharedData): boolean {
+  return (
+    data.settings !== null &&
+    !sameTripSettings(tripSettings.value, data.settings) &&
+    !sameTripSettings(tripSettings.value, defaultTripSettings)
+  )
 }
 
 /** What of the user's a shared link replaces, for the dialog: "your own 2 cities (…), your route and …". */
@@ -301,6 +314,7 @@ const replacedText = computed(() => {
     `your own ${n} ${n === 1 ? 'city' : 'cities'} (${listNames(cities.value)})`,
     ...(stops.value.length > 0 ? ['your route'] : []),
     ...(free.value.size > 0 ? ['your Free arrangement'] : []),
+    ...(incoming.value && settingsLost(incoming.value) ? ['your trip settings'] : []),
   ]
   return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
 })
@@ -316,6 +330,15 @@ const listNames = (list: City[], max = 5) =>
   list.length <= max
     ? list.map((c) => c.name).join(', ')
     : `${list.slice(0, max).map((c) => c.name).join(', ')} and ${list.length - max} more`
+
+/**
+ * Remove the data from the address bar, so a reload doesn't load it again. Through Nuxt's router:
+ * it handles every URL change (a pasted link too) asynchronously and then writes the URL back,
+ * hash included, so a plain history.replaceState could be undone. A newer navigation supersedes
+ * the pending one, so this one always lands last.
+ */
+const router = useRouter()
+const clearSharedData = () => void router.replace(router.currentRoute.value.path + location.search)
 
 /** Open shared data in the URL, if any. On load, and when a link is pasted into an open tab (only the #… changes, so no reload). */
 async function openSharedLink() {

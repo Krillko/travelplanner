@@ -96,18 +96,24 @@ December 2026).
 
 - **A stopgap for the prototype.** Don't spend effort on the link's format or length; a real
   version would store trips on a server.
-- **"Copy link with data"** puts the cities, the Free arrangement, the view, the route and the
-  cached travel times between those cities in the URL fragment (`#data=…`, deflated JSON,
+- **"Copy link with data"** puts the cities, the Free arrangement, the view, the route (with the
+  days added at each stop), the trip settings and the cached travel times between those cities
+  in the URL fragment (`#data=…`, deflated JSON,
   base64url; `app/lib/shareLink.ts`). The fragment never reaches a server.
 - The route arrives with the link but, like any route, isn't saved locally: a reload loses it.
 - Opening a link only asks ("Replace mine" / "Keep mine") when the visitor would lose something:
-  other cities (not just the default Stockholm), a different Free arrangement, or a different
-  non-empty route. Otherwise it loads directly. The shared travel times are kept either way, so
+  other cities (not just the default Stockholm), a different Free arrangement, a different
+  non-empty route (added days count), or different trip settings that aren't just the defaults.
+  Otherwise it loads directly. The shared travel times are kept either way, so
   opening a link costs no API calls.
 - A link pasted into an open tab works too (`hashchange`). The `#data=…` is removed from the
-  address bar once handled, so a reload doesn't load it again.
+  address bar once handled, so a reload doesn't load it again. That goes **through Nuxt's
+  router**: it handles every URL change asynchronously and writes the URL back, hash included,
+  so a plain `history.replaceState` could be undone.
 - Link data is untrusted: it is validated, and a broken link shows an error without touching
-  the visitor's data. Bump `VERSION` in `shareLink.ts` if the format changes.
+  the visitor's data. Bump `VERSION` in `shareLink.ts` if the format changes incompatibly;
+  new optional fields don't need it (older links without the route's added days or the trip
+  settings still open: no added days, and the visitor's own settings are kept).
 
 ## Views: Map / Travel time / Free
 
@@ -187,8 +193,7 @@ saved; replaced the Add / Plan modes). No instruction text in the side panel.
   so the trip always gets one day longer: one added day is a night there (the next leg moves to
   the next day), two add a whole day there as well, shown as a "Stay" block in the timeline. At
   the last stop, added days are stays at the end. The card shows "+N days". Added days move
-  with the stop when it's dragged, and add up when two stops merge. They're not in the share
-  link.
+  with the stop when it's dragged, and add up when two stops merge. They're in the share link.
 - The route starts empty; the first city clicked while Adding is its start. **Every stop can be
   removed (options menu) and drag-reordered** (native HTML drag and drop), the first one too.
   Times recalculate. "Reset route" empties it.
@@ -199,8 +204,8 @@ saved; replaced the Add / Plan modes). No instruction text in the side panel.
 
 A box in the side panel: start date (optional, native date input), preferred daily driving max
 (default 4 h) and absolute daily driving max (default 8 h), in half hours; preferred can't exceed
-absolute. Kept in localStorage (`app/lib/tripSettings.ts`, `trip-settings:v1`), not in the share
-link.
+absolute. Kept in localStorage (`app/lib/tripSettings.ts`, `trip-settings:v1`) and in the share
+link (opening one replaces the visitor's settings).
 
 ## Visual vocabulary
 

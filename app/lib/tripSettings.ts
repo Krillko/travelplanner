@@ -19,22 +19,32 @@ const KEY = 'travelplanner:trip-settings:v1'
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
 const isMinutes = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
 
+/** Settings from untrusted data (localStorage or a shared link): unknown fields get the defaults. */
+export function toTripSettings(raw: unknown): TripSettings {
+  const data = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<Record<keyof TripSettings, unknown>>
+  const absolute = isMinutes(data.absoluteMaxMinutes) ? data.absoluteMaxMinutes : defaultTripSettings.absoluteMaxMinutes
+  const preferred = isMinutes(data.preferredMaxMinutes)
+    ? data.preferredMaxMinutes
+    : defaultTripSettings.preferredMaxMinutes
+  return {
+    startDate: isDate(data.startDate) ? data.startDate : defaultTripSettings.startDate,
+    preferredMaxMinutes: Math.min(preferred, absolute),
+    absoluteMaxMinutes: absolute,
+  }
+}
+
 export function loadTripSettings(): TripSettings {
   try {
-    const data = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Record<keyof TripSettings, unknown>>
-    return {
-      startDate: isDate(data.startDate) ? data.startDate : defaultTripSettings.startDate,
-      preferredMaxMinutes: isMinutes(data.preferredMaxMinutes)
-        ? data.preferredMaxMinutes
-        : defaultTripSettings.preferredMaxMinutes,
-      absoluteMaxMinutes: isMinutes(data.absoluteMaxMinutes)
-        ? data.absoluteMaxMinutes
-        : defaultTripSettings.absoluteMaxMinutes,
-    }
+    return toTripSettings(JSON.parse(localStorage.getItem(KEY) ?? '{}'))
   } catch {
     return { ...defaultTripSettings }
   }
 }
+
+export const sameTripSettings = (a: TripSettings, b: TripSettings) =>
+  a.startDate === b.startDate &&
+  a.preferredMaxMinutes === b.preferredMaxMinutes &&
+  a.absoluteMaxMinutes === b.absoluteMaxMinutes
 
 export function saveTripSettings(settings: TripSettings) {
   localStorage.setItem(KEY, JSON.stringify(settings))

@@ -1,11 +1,13 @@
 import type { City, Point, View } from '../types'
+import { toTripSettings, type TripSettings } from './tripSettings'
 
 /**
  * "Copy link with data": the user's data in the URL fragment (#data=…), as deflated,
  * base64url-encoded JSON. The fragment never reaches the server.
  *
- * Carries the cities, the Free arrangement, the view, the route and the cached travel times
- * between those cities (so opening the link needs no API calls).
+ * Carries the cities, the Free arrangement, the view, the route (with the days added at each
+ * stop), the trip settings and the cached travel times between those cities (so opening the link
+ * needs no API calls).
  *
  * A stopgap for the prototype: the format and length don't matter, a real version would store
  * trips on a server.
@@ -16,6 +18,10 @@ export interface SharedData {
   view: View
   /** The route: city ids in travel order. */
   route: string[]
+  /** Days added at each stop of `route` ("Add day"). */
+  routeDays: number[]
+  /** Null for links copied before the settings were shared: the visitor's own are kept. */
+  settings: TripSettings | null
   /** Travel time cache entries, keyed like TravelTimeCache. */
   times: Record<string, number>
 }
@@ -60,11 +66,6 @@ export async function readSharedData(): Promise<SharedData | null> {
   return validate(JSON.parse(new TextDecoder().decode(bytes)))
 }
 
-/** Remove the data from the address bar, so a reload doesn't load it again. */
-export function clearSharedData() {
-  history.replaceState(null, '', `${location.pathname}${location.search}`)
-}
-
 const isNumber = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null
 
@@ -89,8 +90,21 @@ function validate(raw: unknown): SharedData {
     }
   }
 
-  // Optional: links copied before the route was shared don't have it.
-  const route = Array.isArray(raw.route) ? raw.route.filter((id): id is string => typeof id === 'string' && ids.has(id)) : []
+  // Optional: links copied before the route (or its added days) was shared don't have it.
+  const route: string[] = []
+  const routeDays: number[] = []
+  if (Array.isArray(raw.route)) {
+    const days = Array.isArray(raw.routeDays) ? raw.routeDays : []
+    raw.route.forEach((id: unknown, i) => {
+      if (typeof id !== 'string' || !ids.has(id)) return
+      const d: unknown = days[i]
+      route.push(id)
+      routeDays.push(isNumber(d) && d > 0 ? Math.min(Math.floor(d), 365) : 0)
+    })
+  }
+
+  // Optional: links copied before the trip settings were shared don't have them.
+  const settings = isRecord(raw.settings) ? toTripSettings(raw.settings) : null
 
   const views: readonly View[] = ['map', 'time', 'free']
   const view = views.find((v) => v === raw.view) ?? 'map'
@@ -101,5 +115,5 @@ function validate(raw: unknown): SharedData {
       if (isNumber(minutes) && minutes > 0) times[key] = minutes
     }
   }
-  return { cities, free, view, route, times }
+  return { cities, free, view, route, routeDays, settings, times }
 }
