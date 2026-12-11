@@ -5,8 +5,8 @@ import { toTripSettings, type TripSettings } from './tripSettings'
  * "Copy link with data": the user's data in the URL fragment (#data=…), as deflated,
  * base64url-encoded JSON. The fragment never reaches the server.
  *
- * Carries the cities, the Free arrangement, the view, the route (with the days added at each
- * stop), the trip settings and the cached travel times between those cities (so opening the link
+ * Carries the cities, the Free arrangement, the view, the route (with the days added and the
+ * dates locked at each stop), the trip settings and the cached travel times between those cities (so opening the link
  * needs no API calls).
  *
  * A stopgap for the prototype: the format and length don't matter, a real version would store
@@ -20,6 +20,8 @@ export interface SharedData {
   route: string[]
   /** Days added at each stop of `route` ("Add day"). */
   routeDays: number[]
+  /** Locked date ("YYYY-MM-DD") at each stop of `route`, or null. */
+  routeLocks: (string | null)[]
   /** Null for links copied before the settings were shared: the visitor's own are kept. */
   settings: TripSettings | null
   /** Travel time cache entries, keyed like TravelTimeCache. */
@@ -90,16 +92,20 @@ function validate(raw: unknown): SharedData {
     }
   }
 
-  // Optional: links copied before the route (or its added days) was shared don't have it.
+  // Optional: links copied before the route (or its added days or locks) was shared don't have it.
   const route: string[] = []
   const routeDays: number[] = []
+  const routeLocks: (string | null)[] = []
   if (Array.isArray(raw.route)) {
     const days = Array.isArray(raw.routeDays) ? raw.routeDays : []
+    const locks = Array.isArray(raw.routeLocks) ? raw.routeLocks : []
     raw.route.forEach((id: unknown, i) => {
       if (typeof id !== 'string' || !ids.has(id)) return
       const d: unknown = days[i]
       route.push(id)
       routeDays.push(isNumber(d) && d > 0 ? Math.min(Math.floor(d), 365) : 0)
+      const lock: unknown = locks[i]
+      routeLocks.push(typeof lock === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(lock) ? lock : null)
     })
   }
 
@@ -115,5 +121,5 @@ function validate(raw: unknown): SharedData {
       if (isNumber(minutes) && minutes > 0) times[key] = minutes
     }
   }
-  return { cities, free, view, route, routeDays, settings, times }
+  return { cities, free, view, route, routeDays, routeLocks, settings, times }
 }

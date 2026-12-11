@@ -5,7 +5,7 @@ import RouteList, { type RouteRow } from './components/RouteList.vue'
 import CitySearch from './components/CitySearch.vue'
 import EasterEggDialog from './components/EasterEggDialog.vue'
 import TripSettingsPanel from './components/TripSettings.vue'
-import { dayLabel, planDays } from './lib/days'
+import { dayDate, dayIndex, dayLabel, dayLevel, planDays } from './lib/days'
 import { defaultTripSettings, loadTripSettings, sameTripSettings, saveTripSettings } from './lib/tripSettings'
 import { easterEggFor, type EasterEgg } from './lib/easterEggs'
 import { cities as demoCities, defaultCityId, legs as demoLegs } from './data/trip'
@@ -145,9 +145,11 @@ interface Stop {
   cityId: string
   /** Days added by the user here ("Add day"): everything after this stop is that much later. */
   extraDays: number
+  /** "Be here on this date" ("YYYY-MM-DD"): the dates around it adjust. Needs a start date. */
+  lockedDate: string | null
 }
 let nextUid = 0
-const makeStop = (cityId: string): Stop => ({ uid: nextUid++, cityId, extraDays: 0 })
+const makeStop = (cityId: string): Stop => ({ uid: nextUid++, cityId, extraDays: 0, lockedDate: null })
 
 /** The route: empty until the first city is clicked while Adding, which becomes the start. */
 const stops = ref<Stop[]>([])
@@ -163,8 +165,10 @@ function mergeRepeats() {
   const merged: Stop[] = []
   for (const s of stops.value) {
     const last = merged.at(-1)
-    if (last?.cityId === s.cityId) last.extraDays += s.extraDays
-    else merged.push(s)
+    if (last?.cityId === s.cityId) {
+      last.extraDays += s.extraDays
+      last.lockedDate ??= s.lockedDate
+    } else merged.push(s)
   }
   stops.value = merged
 }
@@ -173,6 +177,12 @@ function mergeRepeats() {
 function changeDays(index: number, delta: number) {
   const stop = stops.value[index]
   if (stop) stop.extraDays = Math.max(0, stop.extraDays + delta)
+}
+
+/** "Lock date…" / "Unlock" in a stop's menu. */
+function setLock(index: number, date: string | null) {
+  const stop = stops.value[index]
+  if (stop) stop.lockedDate = date
 }
 
 function removeStop(index: number) {
@@ -204,27 +214,42 @@ const dayPlan = computed(() =>
   planDays(
     routeLegs.value.map((l) => l.minutes),
     stops.value.map((s) => s.extraDays),
+    // Locks are dates, so they only apply with a start date.
+    stops.value.map((s) => {
+      const start = tripSettings.value.startDate
+      return s.lockedDate && start ? dayIndex(s.lockedDate, start) : null
+    }),
     tripSettings.value.preferredMaxMinutes,
     tripSettings.value.absoluteMaxMinutes,
   ),
 )
 
 const routeRows = computed<RouteRow[]>(() => {
-  const { arrival, departure, legLevel } = dayPlan.value
-  const start = tripSettings.value.startDate
-  /** Labels of the days after `from` up to and including `to`. */
-  const labels = (from: number, to: number) =>
-    Array.from({ length: to - from }, (_, k) => dayLabel(from + 1 + k, start))
+  const { arrival, departure, dayMinutes, locks } = dayPlan.value
+  const { startDate: start, preferredMaxMinutes: pref, absoluteMaxMinutes: abs } = tripSettings.value
+  const mark = (day: number) => {
+    const minutes = dayMinutes[day] ?? 0
+    return { label: dayLabel(day, start), minutes, level: dayLevel(minutes, pref, abs) }
+  }
+  /** The days after `from` up to and including `to`. */
+  const marks = (from: number, to: number) => Array.from({ length: to - from }, (_, k) => mark(from + 1 + k))
   const last = stops.value.length - 1
   return stops.value.map((s, i) => ({
     uid: s.uid,
     name: cityName(s.cityId),
     minutes: i === 0 ? null : routeLegs.value[i - 1]!.minutes,
-    level: i === 0 ? 'ok' : legLevel[i - 1]!,
     // The days that start between the previous stop and the leg into this one.
-    daysBefore: i === 0 ? [dayLabel(0, start)] : labels(arrival[i - 1]!, departure[i - 1]!),
-    daysAfter: i === last ? labels(arrival[i]!, departure[i]!) : [],
+    daysBefore: i === 0 ? [mark(0)] : marks(arrival[i - 1]!, departure[i - 1]!),
+    daysAfter: i === last ? marks(arrival[i]!, departure[i]!) : [],
     extraDays: s.extraDays,
+    lock: s.lockedDate
+      ? {
+          date: s.lockedDate,
+          label: start ? dayLabel(dayIndex(s.lockedDate, start), start) : s.lockedDate,
+          status: locks[i] ?? 'inactive',
+        }
+      : null,
+    arrivalDate: start ? dayDate(arrival[i]!, start) : null,
   }))
 })
 
@@ -251,6 +276,7 @@ async function copyLink() {
     view: view.value,
     route: stops.value.map((s) => s.cityId),
     routeDays: stops.value.map((s) => s.extraDays),
+    routeLocks: stops.value.map((s) => s.lockedDate),
     settings: tripSettings.value,
     times: cache.entries(cities.value),
   })
@@ -277,7 +303,11 @@ function applyShared(data: SharedData) {
   free.value = new Map(Object.entries(data.free))
   view.value = data.view
   selectedId.value = null
-  stops.value = data.route.map((id, i) => ({ ...makeStop(id), extraDays: data.routeDays[i] ?? 0 }))
+  stops.value = data.route.map((id, i) => ({
+    ...makeStop(id),
+    extraDays: data.routeDays[i] ?? 0,
+    lockedDate: data.routeLocks[i] ?? null,
+  }))
   if (data.settings) tripSettings.value = { ...data.settings }
   mergeRepeats() // in case the check of the link's data dropped a stop in between
   void fetchMissingTimes()
@@ -289,8 +319,8 @@ function applyShared(data: SharedData) {
  */
 function wouldReplace(data: SharedData): boolean {
   const ids = (list: City[]) => list.map((c) => c.id).join('|')
-  const route = stops.value.map((s) => `${s.cityId}+${s.extraDays}`)
-  const sharedRoute = data.route.map((id, i) => `${id}+${data.routeDays[i] ?? 0}`)
+  const route = stops.value.map((s) => `${s.cityId}+${s.extraDays}@${s.lockedDate}`)
+  const sharedRoute = data.route.map((id, i) => `${id}+${data.routeDays[i] ?? 0}@${data.routeLocks[i] ?? null}`)
   const citiesLost =
     ids(cities.value) !== ids(data.cities) && !cities.value.every((c) => c.id === defaultCityId)
   const freeLost = free.value.size > 0 && JSON.stringify(Object.fromEntries(free.value)) !== JSON.stringify(data.free)
@@ -469,6 +499,8 @@ onUnmounted(() => window.removeEventListener('hashchange', openSharedLink))
         @interact="selectedId = null"
         @remove="removeStop"
         @change-days="changeDays"
+        @set-lock="setLock"
+        :start-date="tripSettings.startDate"
         @move="moveStop"
         @dropped="mergeRepeats"
         @reset="reset"

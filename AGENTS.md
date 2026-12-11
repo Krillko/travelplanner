@@ -97,13 +97,13 @@ December 2026).
 - **A stopgap for the prototype.** Don't spend effort on the link's format or length; a real
   version would store trips on a server.
 - **"Copy link with data"** puts the cities, the Free arrangement, the view, the route (with the
-  days added at each stop), the trip settings and the cached travel times between those cities
+  days added and the dates locked at each stop), the trip settings and the cached travel times between those cities
   in the URL fragment (`#data=…`, deflated JSON,
   base64url; `app/lib/shareLink.ts`). The fragment never reaches a server.
 - The route arrives with the link but, like any route, isn't saved locally: a reload loses it.
 - Opening a link only asks ("Replace mine" / "Keep mine") when the visitor would lose something:
   other cities (not just the default Stockholm), a different Free arrangement, a different
-  non-empty route (added days count), or different trip settings that aren't just the defaults.
+  non-empty route (added days and locks count), or different trip settings that aren't just the defaults.
   Otherwise it loads directly. The shared travel times are kept either way, so
   opening a link costs no API calls.
 - A link pasted into an open tab works too (`hashchange`). The `#data=…` is removed from the
@@ -179,21 +179,37 @@ saved; replaced the Add / Plan modes). No instruction text in the side panel.
 
 - A **horizontal timeline along the bottom**, full window width (under both the canvas and the
   side panel), **two rows**: the stops left to right with the leg time on the arrow between them
-  (scrolls sideways, jumps to the end when a stop is added); below, "Route", the Adding toggle,
-  the total (with the number of days) and "Reset route". Fixed height, so it never resizes (and
+  (scrolls sideways, jumps to the end when a stop is added; with a mouse too: drag empty
+  timeline, or the wheel; holding a dragged city near an edge scrolls that way); below,
+  "Route", the Adding toggle, the total (with the number of days) and "Reset route". Fixed height, so it never resizes (and
   recenters) the canvas. There is no page header: the vertical space goes to the canvas.
 - **Days**: a vertical line with a label where each day starts ("Fri 11 Dec" from the start
   date, otherwise "Day 1", "Day 2"…). Days are filled automatically (`planDays` in
   `app/lib/days.ts`): legs are added to a day until the next would take it past the preferred
-  daily max; then the night is spent at that stop. So only a single leg longer than the preferred
-  max can make a day too long, and that leg is marked: **yellow with a warning triangle** (over
-  the preferred max) or **red with an error icon** (over the absolute max), with a tooltip.
+  daily max; then the night is spent at that stop. A day over a max gets its driving total next
+  to its label: **yellow with a warning triangle** (over the preferred max) or **red with an error
+  icon** (over the absolute max), with a tooltip. Without locks, only a single long leg can do
+  that; packing days tighter for a lock can too.
 - **Each stop has an options menu (⋮)**: "Add day", "Remove day" (only when days were added
   there) and "Remove from route". Each "Add day" pushes everything after the stop one day later,
   so the trip always gets one day longer: one added day is a night there (the next leg moves to
   the next day), two add a whole day there as well, shown as a "Stay" block in the timeline. At
   the last stop, added days are stays at the end. The card shows "+N days". Added days move
   with the stop when it's dragged, and add up when two stops merge. They're in the share link.
+- **"Lock date…"** in the same menu (needs a start date; disabled otherwise) opens a small dialog
+  with a date: "be in Malmö on 13 Dec". It means **arriving that day at the latest and spending
+  the night there** (the next leg is driven the day after at the earliest). The dates adjust:
+  - arriving early: stay there until then ("Stay" days);
+  - arriving late: the days since the previous lock (or the start) are packed tighter, with the
+    smallest daily budget (15 min steps) that is in time. Days over a max get marked as above.
+  - The card shows the lock ("🔒 Sun 13 Dec"): plain when it works with the preferred max,
+    yellow with a warning icon when it needs days over the preferred max, red with an error icon
+    when it needs days over the absolute max, or can't be done at all (not even driving it all
+    in one day, e.g. because of added days, or a date before the start; the plan then stays as
+    it would be without the lock). The tooltip says which.
+  - Locks are stored as dates, so they stay put when the start date changes. Without a start
+    date they don't apply (struck through). "Change locked date…" and "Unlock" replace "Lock
+    date…" once locked. Locks move with the stop and are in the share link.
 - The route starts empty; the first city clicked while Adding is its start. **Every stop can be
   removed (options menu) and drag-reordered** (native HTML drag and drop), the first one too.
   Times recalculate. "Reset route" empties it.
@@ -220,7 +236,7 @@ link (opening one replaces the visitor's settings).
   - **Route start** (the route's first stop): square marker and "(start)" in the name. No marker
     when the route is empty.
 - Palette so far: slate (neutral), blue `#2563eb` (route), orange `#ea580c` (selection), yellow
-  and red for the daily driving maxes in the timeline (always with an icon).
+  and red for the daily driving maxes and date locks in the timeline (always with an icon).
   Nuxt UI's primary colour is **blue**, not its default green (`app/app.config.ts`), so the UI
   never puts green next to the orange selection.
 - Design is skipped for now: Nuxt UI's defaults, plain and functional. (The IVEO Design System
