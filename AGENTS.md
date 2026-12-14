@@ -179,7 +179,7 @@ Selector at the top left of the canvas; the chosen view is kept in localStorage.
 
 ## Adding
 
-A single toggle button, **"Adding"**, at the left of the route timeline, **off by default** (not
+A single switch (`USwitch`, iOS-style), **"Adding"**, at the left of the route timeline, **off by default** (not
 saved; replaced the Add / Plan modes). No instruction text in the side panel.
 
 - **On** – clicking a city also appends it to the route (with leg time and total). The route

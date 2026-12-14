@@ -339,16 +339,7 @@ function onPanEnd(e: PointerEvent) {
 
     <div class="flex h-12 items-center gap-4 border-t border-default px-4">
       <h2 class="font-semibold">Route</h2>
-      <UButton
-        label="Adding"
-        :icon="adding ? 'i-lucide-check' : 'i-lucide-plus'"
-        :variant="adding ? 'solid' : 'outline'"
-        :color="adding ? 'primary' : 'neutral'"
-        size="sm"
-        :aria-pressed="adding"
-        title="When on, clicking a city adds it to the route"
-        @click="adding = !adding"
-      />
+      <USwitch v-model="adding" label="Adding" title="When on, clicking a city adds it to the route" />
       <p class="ml-auto whitespace-nowrap">
         Total: <strong>{{ formatDuration(totalMinutes) }}</strong>
         <span v-if="days > 0" class="text-muted"> · {{ days }} {{ days === 1 ? 'day' : 'days' }}</span>
